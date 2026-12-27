@@ -25,13 +25,16 @@ import { auth, db, handleFirestoreError, isSupabaseMode, OperationType } from '.
 import { callSupabaseRpc, requireSupabaseAdminToken } from './supabaseClient';
 import type { CsvForkiMemberInput, ForkiMember, ForkiMemberInput } from '../types';
 import {
+  computeSequentialNoUrutUpdates,
   DEFAULT_FORKI_VALID_UNTIL,
   FORKI_EXPORT_HEADERS,
   normalizeForkiMemberKey,
+  normalizeForkiPhotoUrl,
   normalizeNoUrut,
   SAMPLE_FORKI_MEMBERS,
   validateForkiMemberInput,
 } from './forkiMemberUtils';
+import { buildForkiMembersXlsxBytes } from './xlsxExporter';
 
 export const FORKI_MEMBERS_COLLECTION = 'forkiMembers';
 export const FORKI_MEMBER_PHOTOS_COLLECTION = 'forkiMemberPhotos';
@@ -59,6 +62,7 @@ function mapForkiMemberDoc(id: string, data: Record<string, unknown>): ForkiMemb
     validUntil: String(data.validUntil || DEFAULT_FORKI_VALID_UNTIL),
     status: data.status === 'nonaktif' ? 'nonaktif' : 'aktif',
     hasPhoto: Boolean(data.hasPhoto),
+    photoUrl: normalizeForkiPhotoUrl(data.photoUrl),
     createdBy: String(data.createdBy || ''),
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
@@ -257,6 +261,7 @@ export async function upsertForkiMember(input: ForkiMemberInput): Promise<ForkiM
         perguruan: fields.perguruan,
         validUntil: fields.validUntil,
         status: fields.status,
+        photoUrl: fields.photoUrl,
         photoDataUrl: input.photoDataUrl || null,
         removePhoto: Boolean(input.removePhoto),
       },
@@ -295,6 +300,7 @@ export async function upsertForkiMember(input: ForkiMemberInput): Promise<ForkiM
         validUntil: fields.validUntil,
         status: fields.status,
         hasPhoto: nextHasPhoto,
+        photoUrl: fields.photoUrl,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -310,6 +316,7 @@ export async function upsertForkiMember(input: ForkiMemberInput): Promise<ForkiM
         validUntil: fields.validUntil,
         status: fields.status,
         hasPhoto: hasNewPhoto,
+        photoUrl: fields.photoUrl,
         createdBy: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -422,6 +429,7 @@ export async function importForkiMembersBatch(
         validUntil: item.validUntil,
         status: item.status,
         hasPhoto: false,
+        photoUrl: item.photoUrl,
         createdBy: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -444,14 +452,128 @@ export async function seedSampleForkiMembers(): Promise<{ imported: number; skip
 }
 
 /**
- * Generate a downloadable blank CSV template using the exact 6-column structure.
+ * Safely renumber existing Forki.JE records sequentially (1, 2, 3, ...) in their current
+ * `noUrut` order without overwriting photos or any other field.
+ * Only rows whose `noUrut` actually changes are written.
+ */
+export async function renumberForkiMembersSequential(
+  members: ForkiMember[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ updated: number; total: number }> {
+  const sorted = sortByNoUrut(members);
+  const updates = computeSequentialNoUrutUpdates(sorted);
+  if (updates.length === 0) {
+    return { updated: 0, total: sorted.length };
+  }
+
+  const updateMap = new Map(updates.map((u) => [u.memberKey, u.nextNoUrut]));
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const payloadItems = sorted
+      .filter((m) => updateMap.has(m.memberKey))
+      .map((m) => ({
+        memberKey: m.memberKey,
+        memberId: m.memberId,
+        name: m.name,
+        nameLower: m.nameLower || m.name.toLowerCase(),
+        ttl: m.ttl,
+        address: m.address,
+        perguruan: m.perguruan,
+        validUntil: m.validUntil || DEFAULT_FORKI_VALID_UNTIL,
+        status: m.status,
+        photoUrl: m.photoUrl || '',
+        noUrut: updateMap.get(m.memberKey)!,
+      }));
+
+    const chunkSize = 100;
+    let updated = 0;
+    for (let i = 0; i < payloadItems.length; i += chunkSize) {
+      const chunk = payloadItems.slice(i, i + chunkSize);
+      const res = await callSupabaseRpc<{ imported: number; skipped: number }>(
+        'forki_members_import_batch',
+        { p_token: token, p_items: chunk }
+      );
+      updated += res?.imported ?? 0;
+      onProgress?.(Math.min(i + chunk.length, payloadItems.length), payloadItems.length);
+    }
+    return { updated, total: sorted.length };
+  }
+
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
+  }
+
+  const chunkSize = 200;
+  let updated = 0;
+  for (let i = 0; i < updates.length; i += chunkSize) {
+    const chunk = updates.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      const ref = doc(db, FORKI_MEMBERS_COLLECTION, item.memberKey);
+      batch.update(ref, {
+        noUrut: item.nextNoUrut,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      updated += chunk.length;
+      onProgress?.(Math.min(i + chunk.length, updates.length), updates.length);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, FORKI_MEMBERS_COLLECTION);
+    }
+  }
+
+  return { updated, total: sorted.length };
+}
+
+/**
+ * Generate a downloadable blank CSV template using the 7-column structure (optional Link Foto).
  */
 export function buildForkiTemplateCsv(): string {
   return Papa.unparse({
     fields: [...FORKI_EXPORT_HEADERS],
     data: [
-      [1, 'RAFAEL AGHAYEV', 'JEPARA, 3 NOVEMBER 2000', 'BANGSRI, RT 002 RW 017', 'INKAI', 'A.2026120001'],
+      [
+        1,
+        'RAFAEL AGHAYEV',
+        'JEPARA, 3 NOVEMBER 2000',
+        'BANGSRI, RT 002 RW 017',
+        'INKAI',
+        'A.2026120001',
+        '',
+      ],
     ],
+  });
+}
+
+/**
+ * Generate a neatly styled Excel (.xlsx) import template with 7 columns and optional Link Foto.
+ */
+export function buildForkiTemplateXlsx(): Uint8Array {
+  const exampleMember: ForkiMember = {
+    noUrut: 1,
+    memberKey: 'A_2026120001',
+    memberId: 'A.2026120001',
+    name: 'RAFAEL AGHAYEV',
+    nameLower: 'rafael aghayev',
+    ttl: 'JEPARA, 3 NOVEMBER 2000',
+    address: 'BANGSRI, RT 002 RW 017',
+    perguruan: 'INKAI',
+    validUntil: DEFAULT_FORKI_VALID_UNTIL,
+    status: 'aktif',
+    hasPhoto: false,
+    photoUrl: '',
+    createdBy: 'template',
+    createdAt: null,
+    updatedAt: null,
+  };
+  return buildForkiMembersXlsxBytes([exampleMember], {
+    title: 'TEMPLATE IMPOR DATA ANGGOTA FORKI.JE',
+    sheetName: 'Template Anggota',
+    isTemplate: true,
   });
 }
 
@@ -459,7 +581,7 @@ export function buildForkiTemplateCsv(): string {
  * Fetch up to `maxDocs` Forki.JE athlete records sorted by No. Urut
  * for accurate Per Perguruan and Per Kecamatan breakdowns.
  */
-export async function fetchAllForkiMembers(maxDocs = 500): Promise<ForkiMember[]> {
+export async function fetchAllForkiMembers(maxDocs = 2000): Promise<ForkiMember[]> {
   if (isSupabaseMode()) {
     const token = requireSupabaseAdminToken();
     const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
@@ -503,7 +625,18 @@ export async function fetchAllForkiMembers(maxDocs = 500): Promise<ForkiMember[]
 }
 
 /**
- * Export all (or filtered) Forki.JE athlete records with the exact 6-column structure sorted by No. Urut.
+ * Export all (or filtered) Forki.JE athlete records as a neatly styled Excel (.xlsx) workbook.
+ */
+export async function exportForkiMembersXlsx(
+  subset?: ForkiMember[],
+  options?: { subtitle?: string }
+): Promise<Uint8Array> {
+  const members = subset ? sortByNoUrut(subset) : await fetchAllForkiMembers(2000);
+  return buildForkiMembersXlsxBytes(members, { subtitle: options?.subtitle });
+}
+
+/**
+ * Export all (or filtered) Forki.JE athlete records with the 7-column structure (including optional Link Foto) sorted by No. Urut.
  */
 export async function exportForkiMembersCsv(subset?: ForkiMember[]): Promise<string> {
   const members = subset ? sortByNoUrut(subset) : await fetchAllForkiMembers(2000);
@@ -516,6 +649,7 @@ export async function exportForkiMembersCsv(subset?: ForkiMember[]): Promise<str
       m.address,
       m.perguruan,
       m.memberId,
+      m.photoUrl || '',
     ]),
   });
 }
@@ -634,6 +768,7 @@ export async function importForkiBackupMembers(
         validUntil: m.validUntil,
         status: m.status,
         hasPhoto: Boolean(entry.photoDataUrl),
+        photoUrl: m.photoUrl,
         createdBy: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -648,6 +783,10 @@ export async function importForkiBackupMembers(
     }
 
     const photosInChunk = chunk.filter((entry) => Boolean(entry.photoDataUrl));
+    const linkOnlyPhotos = chunk.filter(
+      (entry) => !entry.photoDataUrl && Boolean(entry.validated.photoUrl)
+    );
+    photosImported += linkOnlyPhotos.length;
     const photoBatchSize = 5;
     for (let j = 0; j < photosInChunk.length; j += photoBatchSize) {
       const pChunk = photosInChunk.slice(j, j + photoBatchSize);

@@ -8,11 +8,12 @@ export const FORKI_MAX_ADDRESS_LEN = 240;
 export const FORKI_MAX_PERGURUAN_LEN = 120;
 export const FORKI_MAX_VALID_UNTIL_LEN = 80;
 export const FORKI_MAX_PHOTO_CHARS = 300_000;
-export const FORKI_MAX_NO_URUT = 1_000_000;
+export const FORKI_MAX_PHOTO_URL_LEN = 500;
+export const FORKI_MAX_NO_URUT = 999_999;
 export const DEFAULT_FORKI_VALID_UNTIL = '30 DESEMBER 2028';
 
 /**
- * Exact 6-column export header structure matching FORKI Jepara spreadsheet.
+ * 7-column export header structure matching FORKI Jepara spreadsheet + optional photo link.
  */
 export const FORKI_EXPORT_HEADERS = [
   'No. Urut',
@@ -21,6 +22,7 @@ export const FORKI_EXPORT_HEADERS = [
   'ALAMAT',
   'PERGURUAN',
   'No. Regestrasi',
+  'Link Foto',
 ] as const;
 
 /**
@@ -87,11 +89,85 @@ export function normalizeForkiMemberDisplayId(raw: string): string {
 }
 
 export function normalizeNoUrut(raw: unknown, fallback = 0): number {
-  const digits = String(raw ?? '').replace(/[^0-9]/g, '');
-  if (!digits) return Math.max(0, Math.min(FORKI_MAX_NO_URUT, Math.floor(fallback)));
-  const parsed = Number.parseInt(digits, 10);
-  if (!Number.isFinite(parsed) || parsed < 0) return Math.max(0, Math.floor(fallback));
-  return Math.min(FORKI_MAX_NO_URUT, parsed);
+  const safeFallback = Number.isFinite(fallback)
+    ? Math.max(0, Math.min(FORKI_MAX_NO_URUT, Math.floor(fallback)))
+    : 0;
+
+  if (raw === null || raw === undefined) return safeFallback;
+
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return safeFallback;
+    return Math.min(FORKI_MAX_NO_URUT, Math.floor(raw));
+  }
+
+  const trimmed = String(raw).trim();
+  if (!trimmed) return safeFallback;
+
+  // Strip safe leading serial labels ("No. 7", "Nomor 12", "#5") and trailing dot ("7.")
+  const cleaned = trimmed
+    .replace(/^(?:no(?:mor|mer)?\.?\s*|#\s*)/i, '')
+    .replace(/\.$/, '')
+    .trim();
+
+  if (!cleaned) return safeFallback;
+
+  // Reject registration IDs or mixed alphanumeric codes (e.g. "A.2026120001")
+  if (/[a-df-z_]/i.test(cleaned)) return safeFallback;
+
+  // Thousands separator formatted integers ("1.000", "1,250", "12.345")
+  if (/^\d{1,3}(?:\.\d{3})+$/.test(cleaned) || /^\d{1,3}(?:,\d{3})+$/.test(cleaned)) {
+    const parsed = Number.parseInt(cleaned.replace(/[.,]/g, ''), 10);
+    return Number.isFinite(parsed) && parsed >= 0
+      ? Math.min(FORKI_MAX_NO_URUT, parsed)
+      : safeFallback;
+  }
+
+  // Scientific notation or decimal floats from Excel ("1.0", "12.00", "1,0", "1e+1")
+  const decimalCandidate = cleaned.replace(',', '.');
+  if (/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(decimalCandidate)) {
+    const num = Number(decimalCandidate);
+    if (!Number.isFinite(num) || num < 0) return safeFallback;
+    return Math.min(FORKI_MAX_NO_URUT, Math.floor(num));
+  }
+
+  // Strict pure integer fallback only if no letters/separators remain
+  if (/^\d+$/.test(cleaned)) {
+    const parsed = Number.parseInt(cleaned, 10);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return Math.min(FORKI_MAX_NO_URUT, parsed);
+    }
+  }
+
+  return safeFallback;
+}
+
+/**
+ * Detect legacy records whose sequence numbers were accidentally imported as multiples of 10
+ * (e.g. 10, 20, 30, ... when old Excel float values like "1.0", "2.0" had dots stripped).
+ */
+export function isLikelyTenMultipliedSequence(items: Array<{ noUrut: number }>): boolean {
+  const positives = items
+    .map((item) => item.noUrut)
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (positives.length < 3) return false;
+  return positives.every((n) => n % 10 === 0);
+}
+
+/**
+ * Compute minimal sequential 1..N updates preserving the input list order.
+ * Only items whose `noUrut` differs from `index + 1` are returned.
+ */
+export function computeSequentialNoUrutUpdates(
+  items: Array<{ memberKey: string; noUrut: number }>
+): Array<{ memberKey: string; nextNoUrut: number }> {
+  const updates: Array<{ memberKey: string; nextNoUrut: number }> = [];
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const target = Math.min(FORKI_MAX_NO_URUT, idx + 1);
+    if (items[idx].noUrut !== target) {
+      updates.push({ memberKey: items[idx].memberKey, nextNoUrut: target });
+    }
+  }
+  return updates;
 }
 
 export function normalizeForkiStatus(raw: unknown): ForkiMemberStatus {
@@ -111,6 +187,58 @@ export function cleanTextSpaces(raw: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+/**
+ * Normalize and validate an optional external member photo URL.
+ * Only allows http:// and https:// URLs (rejects javascript:, data:, etc.)
+ * and automatically converts Google Drive share links to direct thumbnail URLs.
+ */
+export function normalizeForkiPhotoUrl(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return '';
+  if (/\s/.test(trimmed)) return '';
+
+  // Auto-convert Google Drive sharing links to direct image thumbnail URL
+  let candidate = trimmed;
+  const driveFileMatch = candidate.match(
+    /^https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{10,80})(?:[/?#]|$)/i
+  );
+  if (driveFileMatch?.[1]) {
+    candidate = `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w600`;
+  } else {
+    const driveIdMatch = candidate.match(
+      /^https?:\/\/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([A-Za-z0-9_-]{10,80})(?:&|$)/i
+    );
+    if (driveIdMatch?.[1]) {
+      candidate = `https://drive.google.com/thumbnail?id=${driveIdMatch[1]}&sz=w600`;
+    }
+  }
+
+  if (candidate.length > FORKI_MAX_PHOTO_URL_LEN) return '';
+  if (!/^https?:\/\/[^\s]+$/i.test(candidate)) return '';
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname) return '';
+  } catch {
+    return '';
+  }
+
+  return candidate;
+}
+
+export function memberHasAnyPhoto(member: {
+  hasPhoto?: boolean;
+  photoUrl?: string;
+  photoDataUrl?: string | null;
+}): boolean {
+  return Boolean(
+    member.hasPhoto ||
+      (member.photoDataUrl && member.photoDataUrl.length > 0) ||
+      (member.photoUrl && normalizeForkiPhotoUrl(member.photoUrl))
+  );
+}
+
 export interface NormalizedForkiMemberFields {
   noUrut: number;
   memberKey: string;
@@ -122,6 +250,7 @@ export interface NormalizedForkiMemberFields {
   perguruan: string;
   validUntil: string;
   status: ForkiMemberStatus;
+  photoUrl: string;
 }
 
 export function validateForkiMemberInput(input: ForkiMemberInput): {
@@ -140,6 +269,8 @@ export function validateForkiMemberInput(input: ForkiMemberInput): {
     cleanTextSpaces(input.validUntil, FORKI_MAX_VALID_UNTIL_LEN).toUpperCase() ||
     DEFAULT_FORKI_VALID_UNTIL;
   const status = input.status === 'nonaktif' ? 'nonaktif' : 'aktif';
+  const rawPhotoUrl = String(input.photoUrl ?? '').trim();
+  const photoUrl = rawPhotoUrl ? normalizeForkiPhotoUrl(rawPhotoUrl) : '';
 
   if (!memberId || !memberKey) {
     return { ok: false, error: 'No. Regestrasi / Kode ID wajib diisi (contoh: A.2026120001).' };
@@ -149,6 +280,12 @@ export function validateForkiMemberInput(input: ForkiMemberInput): {
   }
   if (!name) {
     return { ok: false, error: 'Nama Atlet wajib diisi.' };
+  }
+  if (rawPhotoUrl && !photoUrl) {
+    return {
+      ok: false,
+      error: `Link Foto harus berupa URL http:// atau https:// yang valid (maks. ${FORKI_MAX_PHOTO_URL_LEN} karakter).`,
+    };
   }
   if (input.photoDataUrl && input.photoDataUrl.length > FORKI_MAX_PHOTO_CHARS) {
     return { ok: false, error: 'Ukuran foto terlalu besar. Gunakan foto yang lebih kecil.' };
@@ -167,6 +304,7 @@ export function validateForkiMemberInput(input: ForkiMemberInput): {
       perguruan,
       validUntil,
       status,
+      photoUrl,
     },
   };
 }
@@ -208,6 +346,37 @@ export function mapForkiCsvRow(
     return '';
   };
 
+  const NO_URUT_EXACT_KEYS = [
+    'nourut',
+    'nomorurut',
+    'nomerurut',
+    'urut',
+    'no',
+    'nomor',
+    'nomer',
+    'noatlet',
+    'num',
+    'number',
+    'seq',
+    'index',
+  ];
+
+  // Never prefix-match "no"/"nomor" because it would collide with "No. Regestrasi", "No. HP", etc.
+  const pickNoUrutRaw = (): string => {
+    for (const k of NO_URUT_EXACT_KEYS) {
+      if (k in normalized) {
+        return normalized[k];
+      }
+    }
+    for (const [rawKey, val] of Object.entries(rawRow)) {
+      const stripped = rawKey.split(/[\r\n]+/)[0].trim();
+      if (stripped === '#' || stripped.toLowerCase() === 'no.#') {
+        return String(val ?? '').trim();
+      }
+    }
+    return '';
+  };
+
   const memberId = pick([
     'noregestrasi',
     'noregistrasi',
@@ -224,7 +393,22 @@ export function mapForkiCsvRow(
   const name = pick(['namaatlet', 'namalengkap', 'nama', 'name', 'fullname']);
   if (!memberId || !name) return null;
 
-  const noUrutRaw = pick(['nourut', 'urut', 'no', 'nomor']);
+  const noUrutRaw = pickNoUrutRaw();
+
+  const rawPhotoUrl = pick([
+    'linkfoto',
+    'urlfoto',
+    'fotourl',
+    'photourl',
+    'linkphoto',
+    'urlphoto',
+    'linkgambar',
+    'urlgambar',
+    'foto',
+    'photo',
+    'gdrive',
+  ]);
+  const photoUrl = normalizeForkiPhotoUrl(rawPhotoUrl);
 
   return {
     noUrut: normalizeNoUrut(noUrutRaw, rowIndex + 1),
@@ -245,6 +429,7 @@ export function mapForkiCsvRow(
         FORKI_MAX_VALID_UNTIL_LEN
       ).toUpperCase() || DEFAULT_FORKI_VALID_UNTIL,
     status: normalizeForkiStatus(pick(['status', 'keaktifan'])),
+    ...(photoUrl ? { photoUrl } : {}),
   };
 }
 

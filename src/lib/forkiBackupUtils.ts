@@ -3,6 +3,7 @@ import {
   DEFAULT_FORKI_VALID_UNTIL,
   FORKI_MAX_PHOTO_CHARS,
   normalizeForkiMemberKey,
+  normalizeForkiPhotoUrl,
   normalizeNoUrut,
   validateForkiMemberInput,
 } from './forkiMemberUtils';
@@ -16,6 +17,7 @@ export interface ForkiBackupMemberRecord {
   perguruan: string;
   validUntil: string;
   status: 'aktif' | 'nonaktif';
+  photoUrl?: string;
   photoDataUrl?: string | null;
 }
 
@@ -55,6 +57,10 @@ export function buildForkiBackupPayload(
       validUntil: m.validUntil || DEFAULT_FORKI_VALID_UNTIL,
       status: m.status === 'nonaktif' ? 'nonaktif' : 'aktif',
     };
+    const safePhotoUrl = normalizeForkiPhotoUrl(m.photoUrl);
+    if (safePhotoUrl) {
+      rec.photoUrl = safePhotoUrl;
+    }
     if (
       typeof m.photoDataUrl === 'string' &&
       m.photoDataUrl.startsWith('data:image/') &&
@@ -149,6 +155,7 @@ export function parseForkiBackupJson(rawText: string): ParsedForkiBackupResult {
       rawPhoto && rawPhoto.startsWith('data:image/') && rawPhoto.length <= FORKI_MAX_PHOTO_CHARS
         ? rawPhoto
         : null;
+    const safePhotoUrl = normalizeForkiPhotoUrl(r.photoUrl ?? r.linkFoto ?? r.fotoUrl);
 
     const candidate: ForkiMemberInput = {
       noUrut: normalizeNoUrut(r.noUrut, idx + 1),
@@ -159,6 +166,7 @@ export function parseForkiBackupJson(rawText: string): ParsedForkiBackupResult {
       perguruan: String(r.perguruan ?? ''),
       validUntil: String(r.validUntil ?? DEFAULT_FORKI_VALID_UNTIL),
       status: r.status === 'nonaktif' ? 'nonaktif' : 'aktif',
+      photoUrl: safePhotoUrl,
       photoDataUrl: safePhoto,
     };
 
@@ -175,12 +183,13 @@ export function parseForkiBackupJson(rawText: string): ParsedForkiBackupResult {
     }
     seenKeys.add(key);
 
-    if (safePhoto) {
+    if (safePhoto || safePhotoUrl) {
       withPhotosCount += 1;
     }
 
     validMembers.push({
       ...validated.data,
+      photoUrl: safePhotoUrl,
       photoDataUrl: safePhoto,
     });
   });

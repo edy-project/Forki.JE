@@ -19,9 +19,11 @@ import {
   FORKI_MAX_NAME_LEN,
   FORKI_MAX_PERGURUAN_LEN,
   FORKI_MAX_PHOTO_CHARS,
+  FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
   normalizeForkiMemberKey,
+  normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
 import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
@@ -39,6 +41,7 @@ const DEFAULT_DRAFT: ForkiMemberInput = {
   perguruan: 'INKANAS',
   validUntil: DEFAULT_FORKI_VALID_UNTIL,
   status: 'aktif',
+  photoUrl: '',
   photoDataUrl: null,
   removePhoto: false,
 };
@@ -68,6 +71,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
       validUntil: (draft.validUntil || '').trim().toUpperCase() || DEFAULT_FORKI_VALID_UNTIL,
       status: draft.status === 'nonaktif' ? 'nonaktif' : 'aktif',
       hasPhoto: Boolean(draft.photoDataUrl),
+      photoUrl: normalizeForkiPhotoUrl(draft.photoUrl),
       photoDataUrl: draft.photoDataUrl || null,
       createdBy: 'preview',
       createdAt: null,
@@ -127,6 +131,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
         perguruan: found.perguruan,
         validUntil: found.validUntil || DEFAULT_FORKI_VALID_UNTIL,
         status: found.status,
+        photoUrl: found.photoUrl || '',
         photoDataUrl: found.photoDataUrl || null,
         removePhoto: false,
       });
@@ -216,61 +221,85 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
             </div>
 
             {/* Photo Upload Row */}
-            <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
-              <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-[#7D0606] bg-white">
-                {draft.photoDataUrl ? (
-                  <img
-                    src={draft.photoDataUrl}
-                    alt="Foto anggota"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1 space-y-2">
-                <p className="text-xs font-semibold text-slate-800">Foto Kartu Anggota</p>
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => void handlePhotoUpload(e)}
-                  className="sr-only"
-                />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={uploadingPhoto}
-                    onClick={() => photoInputRef.current?.click()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
-                  >
-                    {uploadingPhoto ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {draft.photoDataUrl ? 'Ganti Foto' : 'Upload Foto'}
-                  </button>
-                  {draft.photoDataUrl && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          photoDataUrl: null,
-                          removePhoto: true,
-                        }))
-                      }
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-red-600" aria-hidden="true" />
-                      Hapus
-                    </button>
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-4">
+                <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-[#7D0606] bg-white">
+                  {draft.photoDataUrl || normalizeForkiPhotoUrl(draft.photoUrl) ? (
+                    <img
+                      src={draft.photoDataUrl || normalizeForkiPhotoUrl(draft.photoUrl)}
+                      alt="Foto anggota"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Otomatis dikompres (maks. 480px) agar ringan &amp; aman di database.
-                </p>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="text-xs font-semibold text-slate-800">Foto Kartu Anggota</p>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handlePhotoUpload(e)}
+                    className="sr-only"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={uploadingPhoto}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#7D0606] px-3 text-xs font-semibold text-white hover:bg-[#5C0404] disabled:opacity-60"
+                    >
+                      {uploadingPhoto ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {draft.photoDataUrl ? 'Ganti Foto' : 'Upload Foto'}
+                    </button>
+                    {(draft.photoDataUrl || draft.photoUrl) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            photoUrl: '',
+                            photoDataUrl: null,
+                            removePhoto: true,
+                          }))
+                        }
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-red-600" aria-hidden="true" />
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Upload file otomatis dikompres (maks. 480px) atau tempel link foto di bawah.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="card-draft-photo-url"
+                  className="block text-[11px] font-semibold text-slate-700"
+                >
+                  Link Foto (URL / Google Drive, opsional)
+                </label>
+                <input
+                  id="card-draft-photo-url"
+                  type="url"
+                  maxLength={FORKI_MAX_PHOTO_URL_LEN}
+                  value={draft.photoUrl || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, photoUrl: e.target.value }))
+                  }
+                  placeholder="https://drive.google.com/file/d/... atau https://.../foto.jpg"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
+                />
               </div>
             </div>
 
@@ -286,7 +315,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
                   id="card-draft-no-urut"
                   type="number"
                   min={1}
-                  max={1000000}
+                  max={999999}
                   value={draft.noUrut ?? 1}
                   onChange={(e) =>
                     setDraft((prev) => ({

@@ -30,12 +30,17 @@ import {
 } from '../lib/forkiBackupUtils';
 import {
   exportForkiDatabaseMembers,
+  exportForkiMembersCsv,
+  exportForkiMembersXlsx,
   importForkiBackupMembers,
 } from '../lib/forkiMemberService';
+import { mapForkiCsvRow } from '../lib/forkiMemberUtils';
 import {
   buildSelfHostFirestoreRules,
   buildSupabaseConfigJsonTemplate,
 } from '../lib/runtimeConfig';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { triggerXlsxDownload } from '../lib/xlsxExporter';
 
 interface FirebaseDatabasePanelProps {
   onStatusMessage: (msg: string) => void;
@@ -181,6 +186,46 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
     }
   };
 
+  const handleExportXlsx = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setExporting(true);
+    try {
+      const bytes = await exportForkiMembersXlsx();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      triggerXlsxDownload(bytes, `ForkiJE_Anggota_${dateStr}.xlsx`);
+      const msg = 'Data anggota format Excel (.xlsx) rapi berhasil diunduh.';
+      setSuccessMsg(msg);
+      onStatusMessage(msg);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal mengekspor data anggota ke Excel (.xlsx).'
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setExporting(true);
+    try {
+      const csv = await exportForkiMembersCsv();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      triggerTextDownload(`\ufeff${csv}`, `ForkiJE_Anggota_${dateStr}.csv`, 'text/csv;charset=utf-8');
+      const msg = 'Data anggota format CSV berhasil diunduh.';
+      setSuccessMsg(msg);
+      onStatusMessage(msg);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal mengekspor data anggota ke CSV.'
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -189,15 +234,48 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
     setParsedBackup(null);
     setBackupFileName(file.name);
     try {
-      const text = await file.text();
-      const parsed = parseForkiBackupJson(text);
-      if (!parsed.ok) {
-        setErrorMsg(parsed.error || 'File backup JSON tidak valid.');
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.json')) {
+        const text = await file.text();
+        const parsed = parseForkiBackupJson(text);
+        if (!parsed.ok) {
+          setErrorMsg(parsed.error || 'File backup JSON tidak valid.');
+          return;
+        }
+        setParsedBackup(parsed);
         return;
       }
-      setParsedBackup(parsed);
-    } catch {
-      setErrorMsg('Gagal membaca file backup JSON.');
+
+      // Spreadsheet mode: .xlsx / .xls / .csv / .tsv / .txt
+      const rawRows = await parseSpreadsheetFile(file);
+      const validMembers = [];
+      let skippedCount = 0;
+      for (let i = 0; i < rawRows.length; i += 1) {
+        const mapped = mapForkiCsvRow(rawRows[i], i);
+        if (mapped) {
+          validMembers.push(mapped);
+        } else {
+          skippedCount += 1;
+        }
+      }
+      if (validMembers.length === 0) {
+        setErrorMsg(
+          'Tidak ada baris valid di file Excel/CSV. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
+        );
+        return;
+      }
+      const withLinksCount = validMembers.filter((m) => Boolean(m.photoUrl)).length;
+      setParsedBackup({
+        ok: true,
+        validMembers,
+        withPhotosCount: withLinksCount,
+        skippedCount,
+        sourceDatabaseId: lower.endsWith('.xlsx') || lower.endsWith('.xls') ? 'File Excel' : 'File CSV / TSV',
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal membaca file backup JSON / CSV / Excel.'
+      );
     } finally {
       e.target.value = '';
     }
@@ -327,7 +405,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
               Jalankan <code className="font-mono">schema.sql</code> di Supabase SQL Editor untuk
               otomatis membuat tabel, fungsi keamanan RLS/RPC, akun Admin default (
               <strong className="font-mono">admin</strong> /{' '}
-              <strong className="font-mono">admin123</strong>), dan 10 contoh atlet. Lalu isi{' '}
+              <strong className="font-mono">admin123</strong>), dan 30 contoh atlet. Lalu isi{' '}
               <code className="font-mono">config.json</code> dan unggah folder{' '}
               <code className="font-mono">dist/</code> ke Cloudflare Pages.
             </p>
@@ -416,16 +494,17 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
         </p>
       </div>
 
-      {/* Backup & Import JSON */}
+      {/* Backup & Import (JSON / CSV / Excel) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col justify-between gap-4 rounded-lg border border-slate-200 p-4">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-slate-900">
-              1. Ekspor Backup Database (JSON)
+              1. Ekspor Database (JSON / Excel / CSV)
             </h3>
             <p className="text-xs leading-relaxed text-slate-600">
-              Simpan cadangan seluruh data anggota (termasuk foto bila dicentang) menjadi file JSON
-              portabel yang bisa diimpor ulang ke database Firebase maupun Supabase mana pun.
+              Simpan cadangan lengkap beserta foto ke format <strong>JSON</strong>, atau unduh tabel
+              7 kolom rapi (termasuk <strong>Link Foto</strong> opsional) dalam format{' '}
+              <strong>Excel (.xlsx)</strong> maupun <strong>CSV</strong>.
             </p>
             <label className="inline-flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-700">
               <input
@@ -434,35 +513,56 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
                 onChange={(e) => setIncludePhotos(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-[#7D0606] focus:ring-[#7D0606]"
               />
-              Sertakan foto anggota (jika ada)
+              Sertakan foto anggota pada backup JSON
             </label>
           </div>
 
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => void handleExportJson()}
-            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-          >
-            {exporting ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-            )}
-            {exportProgress && exportProgress.total > 0
-              ? `Menyiapkan foto ${exportProgress.done}/${exportProgress.total}…`
-              : 'Unduh Backup Database (.JSON)'}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportJson()}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+            >
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+              )}
+              {exportProgress && exportProgress.total > 0
+                ? `Foto ${exportProgress.done}/${exportProgress.total}…`
+                : 'Backup (.JSON)'}
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportXlsx()}
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Excel (.xlsx)
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportCsv()}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+            >
+              CSV
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-col justify-between gap-4 rounded-lg border border-slate-200 p-4">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-slate-900">
-              2. Impor Database (JSON) ke {supabaseActive ? 'Supabase' : 'Firebase'}
+              2. Impor Database (JSON / CSV / Excel) ke {supabaseActive ? 'Supabase' : 'Firebase'}
             </h3>
             <p className="text-xs leading-relaxed text-slate-600">
-              Pilih file <span className="font-mono">.json</span> hasil backup untuk diimpor
-              langsung ke database aktif (otomatis divalidasi &amp; tanpa duplikat kode registrasi).
+              Mendukung file backup <span className="font-mono">.json</span>, spreadsheet{' '}
+              <span className="font-mono">.xlsx</span> / <span className="font-mono">.xls</span>,
+              maupun <span className="font-mono">.csv</span> / <span className="font-mono">.tsv</span>{' '}
+              (otomatis divalidasi &amp; tanpa duplikat kode registrasi).
             </p>
 
             {parsedBackup && (
@@ -506,7 +606,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,.xlsx,.xls,.csv,.tsv,application/json,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
             onChange={(e) => void handleSelectBackupFile(e)}
             className="hidden"
           />
@@ -519,7 +619,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
               className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
             >
               <Upload className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
-              {parsedBackup ? 'Ganti File JSON' : 'Pilih File Backup (.JSON)'}
+              {parsedBackup ? 'Ganti File Impor' : 'Pilih JSON / Excel / CSV'}
             </button>
             {parsedBackup && (
               <button

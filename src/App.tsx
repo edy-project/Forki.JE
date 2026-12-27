@@ -522,10 +522,15 @@ function MainApp() {
               await openEventWorkspace(initialSlug, signedInUser);
             }
           } catch (err) {
+            const rawMsg = err instanceof Error ? err.message : '';
+            const isOfflineErr =
+              /offline|unavailable|could not reach|failed to get document|network/i.test(rawMsg);
             setGateError(
-              err instanceof Error
-                ? 'Akun ini belum memiliki izin Admin pada database. Pastikan email akun terdaftar sebagai Admin.'
-                : 'Gagal memuat data acara.'
+              isOfflineErr
+                ? 'Koneksi ke server Firestore sedang terganggu atau timeout (client offline). Periksa koneksi internet Anda lalu coba muat ulang halaman.'
+                : err instanceof Error
+                  ? 'Akun ini belum memiliki izin Admin pada database. Pastikan email akun terdaftar sebagai Admin.'
+                  : 'Gagal memuat data acara.'
             );
           } finally {
             setBootstrappingAdmin(false);

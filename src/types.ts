@@ -181,6 +181,7 @@ export interface ForkiMember {
   validUntil: string; // MASA BERLAKU
   status: ForkiMemberStatus;
   hasPhoto: boolean;
+  photoUrl?: string;
   createdBy: string;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -196,6 +197,7 @@ export interface ForkiMemberInput {
   perguruan: string;
   validUntil?: string;
   status?: ForkiMemberStatus;
+  photoUrl?: string;
   photoDataUrl?: string | null;
   removePhoto?: boolean;
 }
@@ -209,4 +211,5 @@ export interface CsvForkiMemberInput {
   perguruan: string;
   validUntil?: string;
   status?: ForkiMemberStatus;
+  photoUrl?: string;
 }

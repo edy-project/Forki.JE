@@ -12,7 +12,13 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import bundledFirebaseConfig from '../../firebase-applet-config.json';
 import {
   resolveRuntimeConfig,
@@ -95,7 +101,14 @@ export function initFirebase(): Promise<void> {
 
     const app = initializeApp(activeFirebaseConfig);
     const dbId = activeFirebaseConfig.firestoreDatabaseId?.trim();
-    db = !dbId || dbId === '(default)' ? getFirestore(app) : getFirestore(app, dbId);
+    const resolvedDbId = !dbId || dbId === '(default)' ? undefined : dbId;
+    try {
+      db = resolvedDbId
+        ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, resolvedDbId)
+        : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+    } catch {
+      db = resolvedDbId ? getFirestore(app, resolvedDbId) : getFirestore(app);
+    }
     auth = getAuth(app);
 
     void testConnection();

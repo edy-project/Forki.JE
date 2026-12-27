@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, Loader2, UserRound } from 'lucide-react';
 import type { ForkiMember } from '../types';
+import { normalizeForkiPhotoUrl } from '../lib/forkiMemberUtils';
 
 export const FORKI_CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg';
 export const FORKI_CARD_WIDTH = 1600;
@@ -144,9 +145,12 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
   ctx.fill();
   ctx.clip();
 
-  if (member.photoDataUrl) {
+  const photoSrc =
+    member.photoDataUrl || (member.photoUrl ? normalizeForkiPhotoUrl(member.photoUrl) : '') || null;
+
+  if (photoSrc) {
     try {
-      const photoImg = await loadImage(member.photoDataUrl);
+      const photoImg = await loadImage(photoSrc);
       const scale = Math.max(innerW / photoImg.width, innerH / photoImg.height);
       const dw = photoImg.width * scale;
       const dh = photoImg.height * scale;
@@ -158,11 +162,18 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
         dh
       );
     } catch {
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = 'bold 28px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.fillStyle = '#E2E8F0';
+      ctx.beginPath();
+      ctx.arc(innerX + innerW / 2, innerY + innerH * 0.4, 72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(innerX + innerW / 2, innerY + innerH * 0.85, 130, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#64748B';
+      ctx.font = 'bold 26px "Plus Jakarta Sans", Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH / 2);
+      ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH * 0.9);
     }
   } else {
     ctx.fillStyle = '#E2E8F0';
@@ -251,6 +262,14 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
   showStatusCaption = true,
 }) => {
   const [downloading, setDownloading] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const effectivePhotoSrc =
+    member.photoDataUrl || (member.photoUrl ? normalizeForkiPhotoUrl(member.photoUrl) : '') || null;
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [effectivePhotoSrc]);
 
   const handleDownload = async () => {
     setDownloading(true);
@@ -350,10 +369,12 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
             className="flex h-full w-full items-center justify-center overflow-hidden bg-slate-100"
             style={{ borderRadius: '2.65cqw' }}
           >
-            {member.photoDataUrl ? (
+            {effectivePhotoSrc && !imgFailed ? (
               <img
-                src={member.photoDataUrl}
+                src={effectivePhotoSrc}
                 alt={`Foto ${member.name}`}
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
                 className="h-full w-full object-cover"
               />
             ) : (

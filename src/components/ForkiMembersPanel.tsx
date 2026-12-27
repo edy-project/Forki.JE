@@ -8,10 +8,12 @@ import {
   Eye,
   FileSpreadsheet,
   IdCard,
+  ListOrdered,
   Loader2,
   MapPin,
   Pencil,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Sparkles,
@@ -23,14 +25,16 @@ import {
 } from 'lucide-react';
 import type { ForkiMember, ForkiMemberInput, ForkiMemberStatus } from '../types';
 import {
-  buildForkiTemplateCsv,
+  buildForkiTemplateXlsx,
   deleteForkiMember,
   exportForkiMembersCsv,
+  exportForkiMembersXlsx,
   fetchAllForkiMembers,
   fetchForkiMembersCount,
   importForkiMembersBatch,
   loadForkiMemberPhoto,
   lookupForkiMemberById,
+  renumberForkiMembersSequential,
   seedSampleForkiMembers,
   upsertForkiMember,
 } from '../lib/forkiMemberService';
@@ -42,13 +46,20 @@ import {
   FORKI_MAX_NAME_LEN,
   FORKI_MAX_PERGURUAN_LEN,
   FORKI_MAX_PHOTO_CHARS,
+  FORKI_MAX_PHOTO_URL_LEN,
   FORKI_MAX_TTL_LEN,
   FORKI_MAX_VALID_UNTIL_LEN,
   groupItemsByLabel,
+  isLikelyTenMultipliedSequence,
   mapForkiCsvRow,
+  memberHasAnyPhoto,
+  normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
 import { compressImageToDataUrl } from '../lib/imageCompress';
+import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
+import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { ForkiMemberCard } from './ForkiMemberCard';
+import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
 
 interface ForkiMembersPanelProps {
   onStatusMessage: (msg: string) => void;
@@ -64,6 +75,7 @@ const EMPTY_FORM: ForkiMemberInput = {
   perguruan: '',
   validUntil: DEFAULT_FORKI_VALID_UNTIL,
   status: 'aktif',
+  photoUrl: '',
   photoDataUrl: null,
   removePhoto: false,
 };
@@ -114,11 +126,15 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [previewMember, setPreviewMember] = useState<ForkiMember | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
+  // Recap print / PDF modal
+  const [recapOpen, setRecapOpen] = useState(false);
+
   // Import / export / seed states
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [renumbering, setRenumbering] = useState(false);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -127,7 +143,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setErrorMsg(null);
     try {
       const [rows, count] = await Promise.all([
-        fetchAllForkiMembers(1000),
+        fetchAllForkiMembers(2000),
         fetchForkiMembersCount(),
       ]);
       setAllMembers(rows);
@@ -163,8 +179,9 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     >();
 
     for (const m of allMembers) {
+      const hasAnyPhoto = memberHasAnyPhoto(m);
       if (m.status === 'aktif') activeCount += 1;
-      if (m.hasPhoto) withPhotoCount += 1;
+      if (hasAnyPhoto) withPhotoCount += 1;
       const key = (m.perguruan || 'BELUM DIISI').trim().toUpperCase() || 'BELUM DIISI';
       const entry = perguruanDetailMap.get(key) || {
         label: key,
@@ -176,7 +193,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       entry.total += 1;
       if (m.status === 'aktif') entry.active += 1;
       else entry.inactive += 1;
-      if (m.hasPhoto) entry.withPhoto += 1;
+      if (hasAnyPhoto) entry.withPhoto += 1;
       perguruanDetailMap.set(key, entry);
     }
 
@@ -222,6 +239,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     statusFilter !== 'all' ||
     searchText.trim().length > 0;
 
+  const hasTenMultipliedSequence = useMemo(
+    () => isLikelyTenMultipliedSequence(allMembers),
+    [allMembers]
+  );
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
   };
@@ -235,7 +257,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
 
   const openAddModal = () => {
     setEditingMember(null);
-    setForm({ ...EMPTY_FORM, noUrut: totalCount + 1 });
+    const maxNoUrut = allMembers.reduce((max, m) => {
+      if (m.noUrut > 0 && m.noUrut < 999_999 && m.noUrut > max) return m.noUrut;
+      return max;
+    }, 0);
+    setForm({ ...EMPTY_FORM, noUrut: maxNoUrut > 0 ? maxNoUrut + 1 : totalCount + 1 });
     setPhotoPreview(null);
     setFormError(null);
     setFormOpen(true);
@@ -252,6 +278,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       perguruan: member.perguruan,
       validUntil: member.validUntil || DEFAULT_FORKI_VALID_UNTIL,
       status: member.status,
+      photoUrl: member.photoUrl || '',
       photoDataUrl: null,
       removePhoto: false,
     });
@@ -311,15 +338,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }
   };
 
-  const runParsedImport = async (rawText: string) => {
-    const parsed = parseCsvOrTsvText(rawText);
-    const rows = parsed.data
+  const runParsedRows = async (rawRows: Record<string, unknown>[]) => {
+    const rows = rawRows
       .map((r, idx) => mapForkiCsvRow(r, idx))
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
     if (!rows.length) {
       throw new Error(
-        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi.'
+        'Tidak ada baris valid. Pastikan kolom header memuat: No. Urut, NAMA ATLET, TEMPAT, TANGGAL LAHIR, ALAMAT, PERGURUAN, No. Regestrasi (dan opsional Link Foto).'
       );
     }
     setImportProgress({ done: 0, total: rows.length });
@@ -332,6 +358,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     void reloadMembers();
   };
 
+  const runParsedImport = async (rawText: string) => {
+    const parsed = parseCsvOrTsvText(rawText);
+    await runParsedRows(parsed.data);
+  };
+
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -340,10 +371,10 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     setErrorMsg(null);
     setImportProgress(null);
     try {
-      const text = await file.text();
-      await runParsedImport(text);
+      const rawRows = await parseSpreadsheetFile(file);
+      await runParsedRows(rawRows);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor file CSV/TSV.');
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengimpor file CSV / Excel.');
     } finally {
       setImporting(false);
       setImportProgress(null);
@@ -371,14 +402,34 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   };
 
   const handleDownloadTemplate = () => {
-    const csv = buildForkiTemplateCsv();
-    const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'Template_Import_Forki_JE.csv';
-    a.click();
-    URL.revokeObjectURL(url);
+    const bytes = buildForkiTemplateXlsx();
+    triggerXlsxDownload(bytes, 'Template_Import_Forki_JE.xlsx');
+    onStatusMessage('Template Excel (.xlsx) 7 kolom berhasil diunduh.');
+  };
+
+  const buildExportFilenameSuffix = () => {
+    const suffixParts = [];
+    if (selectedPerguruan !== 'ALL') suffixParts.push(selectedPerguruan);
+    if (selectedKecamatan !== 'ALL') suffixParts.push(selectedKecamatan);
+    return suffixParts.length ? `_${suffixParts.join('_')}` : '';
+  };
+
+  const handleExportXlsx = async () => {
+    setExporting(true);
+    try {
+      const subset = hasActiveFilter ? filteredMembers : undefined;
+      const bytes = await exportForkiMembersXlsx(subset);
+      triggerXlsxDownload(bytes, `Anggota_Forki_JE${buildExportFilenameSuffix()}.xlsx`);
+      onStatusMessage(
+        hasActiveFilter
+          ? `${filteredMembers.length} data terfilter berhasil diekspor ke Excel (.xlsx) rapi.`
+          : 'Data anggota Forki.JE berhasil diekspor ke Excel (.xlsx) rapi.'
+      );
+    } catch {
+      setErrorMsg('Gagal mengekspor file Excel (.xlsx).');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleExportCsv = async () => {
@@ -390,17 +441,13 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const suffixParts = [];
-      if (selectedPerguruan !== 'ALL') suffixParts.push(selectedPerguruan);
-      if (selectedKecamatan !== 'ALL') suffixParts.push(selectedKecamatan);
-      const suffix = suffixParts.length ? `_${suffixParts.join('_')}` : '';
-      a.download = `Anggota_Forki_JE${suffix}.csv`;
+      a.download = `Anggota_Forki_JE${buildExportFilenameSuffix()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       onStatusMessage(
         hasActiveFilter
-          ? `${filteredMembers.length} data terfilter berhasil diekspor (6 kolom).`
-          : 'Data anggota Forki.JE berhasil diekspor (6 kolom sesuai format).'
+          ? `${filteredMembers.length} data terfilter berhasil diekspor (7 kolom termasuk Link Foto).`
+          : 'Data anggota Forki.JE berhasil diekspor (7 kolom termasuk Link Foto).'
       );
     } catch {
       setErrorMsg('Gagal mengekspor data anggota.');
@@ -425,6 +472,27 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }
   };
 
+  const handleRenumberSequential = async () => {
+    if (allMembers.length === 0) return;
+    setRenumbering(true);
+    setErrorMsg(null);
+    try {
+      const res = await renumberForkiMembersSequential(allMembers);
+      if (res.updated === 0) {
+        onStatusMessage(`Nomor urut sudah rapi (1–${res.total}). Tidak ada perubahan yang diperlukan.`);
+      } else {
+        onStatusMessage(
+          `Nomor urut berhasil dirapikan menjadi 1–${res.total} (${res.updated} data diperbarui, foto & data lain tetap aman).`
+        );
+      }
+      void reloadMembers();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal merapikan nomor urut.');
+    } finally {
+      setRenumbering(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header Summary & Actions */}
@@ -442,7 +510,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               </strong>{' '}
               atlet. Struktur ekspor/impor: <strong>No. Urut</strong>, <strong>NAMA ATLET</strong>,{' '}
               <strong>TEMPAT, TANGGAL LAHIR</strong>, <strong>ALAMAT</strong>,{' '}
-              <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>.
+              <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>,{' '}
+              <strong>Link Foto</strong> (opsional).
             </p>
           </div>
           <button
@@ -459,7 +528,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
           <input
             ref={csvInputRef}
             type="file"
-            accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
+            accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
             onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
@@ -474,7 +543,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             ) : (
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / TSV'}
+            {importProgress ? `${importProgress.done}/${importProgress.total}` : 'Impor CSV / Excel'}
           </button>
 
           <button
@@ -496,7 +565,21 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-            Template CSV
+            Template Excel
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportXlsx()}
+            disabled={exporting || totalCount === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-700/30 bg-emerald-50 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
+          >
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            )}
+            Ekspor Excel (.xlsx)
           </button>
 
           <button
@@ -505,12 +588,32 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             disabled={exporting || totalCount === 0}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
           >
-            {exporting ? (
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Ekspor CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRenumberSequential()}
+            disabled={renumbering || importing || allMembers.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+          >
+            {renumbering ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <ListOrdered className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
             )}
-            Ekspor CSV
+            Rapikan No. Urut
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRecapOpen(true)}
+            disabled={allMembers.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-60 whitespace-nowrap"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            Cetak Laporan
           </button>
         </div>
       </div>
@@ -871,6 +974,36 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
         </div>
       )}
 
+      {hasTenMultipliedSequence && !isLoading && (
+        <div
+          role="status"
+          className="flex flex-col justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>
+              Terdeteksi <strong>No. Urut tersimpan kelipatan 10 (10, 20, 30…)</strong> dari impor
+              Excel sebelumnya (format desimal seperti <code>1.0</code>, <code>2.0</code>). Klik
+              tombol di samping untuk merapikan langsung menjadi <strong>1, 2, 3…</strong> sesuai
+              urutan atlet saat ini.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRenumberSequential()}
+            disabled={renumbering}
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-60 whitespace-nowrap"
+          >
+            {renumbering ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <ListOrdered className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Rapikan ke 1, 2, 3…
+          </button>
+        </div>
+      )}
+
       {/* Exact 6-column Table + Actions */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         {isLoading ? (
@@ -1019,48 +1152,75 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             </div>
 
             <form onSubmit={(e) => void handleSubmitForm(e)} className="mt-4 space-y-3.5">
-              {/* Photo upload */}
-              <div className="flex items-center gap-4">
-                <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-[#7D0606]/40 bg-slate-100">
-                  {photoPreview ? (
-                    <img src={photoPreview} alt="Foto atlet" className="h-full w-full object-cover" />
-                  ) : (
-                    <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handlePickPhoto(e)}
-                    className="hidden"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      Unggah Foto
-                    </button>
-                    {photoPreview && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoPreview(null);
-                          setForm((prev) => ({ ...prev, photoDataUrl: null, removePhoto: true }));
-                        }}
-                        className="inline-flex h-8 items-center rounded-lg px-2 text-xs font-medium text-red-700 hover:bg-red-50"
-                      >
-                        Hapus Foto
-                      </button>
+              {/* Photo upload + optional photo link */}
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-20 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-[#7D0606]/40 bg-white">
+                    {photoPreview || normalizeForkiPhotoUrl(form.photoUrl) ? (
+                      <img
+                        src={photoPreview || normalizeForkiPhotoUrl(form.photoUrl)}
+                        alt="Foto atlet"
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Otomatis dikompres agar ringan di database.
-                  </p>
+                  <div className="space-y-1.5">
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void handlePickPhoto(e)}
+                      className="hidden"
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => photoInputRef.current?.click()}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Unggah Foto
+                      </button>
+                      {(photoPreview || form.photoUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoPreview(null);
+                            setForm((prev) => ({
+                              ...prev,
+                              photoUrl: '',
+                              photoDataUrl: null,
+                              removePhoto: true,
+                            }));
+                          }}
+                          className="inline-flex h-8 items-center rounded-lg px-2 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          Hapus Foto
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Upload otomatis dikompres, atau tempel Link Foto di bawah.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="forki-photo-url" className="block text-[11px] font-semibold text-slate-700">
+                    Link Foto (URL / Google Drive, opsional)
+                  </label>
+                  <input
+                    id="forki-photo-url"
+                    type="url"
+                    maxLength={FORKI_MAX_PHOTO_URL_LEN}
+                    value={form.photoUrl || ''}
+                    onChange={(e) => setForm((p) => ({ ...p, photoUrl: e.target.value }))}
+                    placeholder="https://drive.google.com/file/d/... atau https://.../foto.jpg"
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs placeholder:text-slate-400"
+                  />
                 </div>
               </div>
 
@@ -1073,7 +1233,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                     id="forki-no-urut"
                     type="number"
                     min={0}
-                    max={1000000}
+                    max={999999}
                     value={form.noUrut ?? 0}
                     onChange={(e) =>
                       setForm((p) => ({ ...p, noUrut: Number.parseInt(e.target.value, 10) || 0 }))
@@ -1254,14 +1414,14 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
               <p className="text-xs text-slate-600">
                 Salin tabel beserta baris header (<strong>No. Urut</strong>,{' '}
                 <strong>NAMA ATLET</strong>, <strong>TEMPAT, TANGGAL LAHIR</strong>,{' '}
-                <strong>ALAMAT</strong>, <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>
-                ) dari Excel atau Google Sheets, lalu tempel di bawah ini.
+                <strong>ALAMAT</strong>, <strong>PERGURUAN</strong>, <strong>No. Regestrasi</strong>,
+                dan opsional <strong>Link Foto</strong>) dari Excel atau Google Sheets, lalu tempel di bawah ini.
               </p>
               <textarea
                 rows={9}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
-                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Regestrasi\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001'}
+                placeholder={'No. Urut\tNAMA ATLET\tTEMPAT, TANGGAL LAHIR\tALAMAT\tPERGURUAN\tNo. Regestrasi\tLink Foto\n1\tABID DAFFA PRADIPTA\tJEPARA, 16 MEI 2013\tSENDANG KALINYAMATAN JEPARA\tINKAI\tA.2026120001\thttps://drive.google.com/file/d/...'}
                 className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs text-slate-900 focus:border-[#1E3A5F] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/15"
               />
               {pasteError && (
@@ -1327,6 +1487,25 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Recapitulation Archive Report Print / PDF Modal */}
+      {recapOpen && (
+        <ForkiRecapPrintModal
+          allMembers={allMembers}
+          filteredMembers={filteredMembers}
+          hasActiveFilter={hasActiveFilter}
+          filterDescription={[
+            selectedPerguruan !== 'ALL' ? `Perguruan: ${selectedPerguruan}` : '',
+            selectedKecamatan !== 'ALL' ? `Kecamatan: ${selectedKecamatan}` : '',
+            statusFilter !== 'all' ? `Status: ${statusFilter}` : '',
+            searchText.trim() ? `Pencarian: "${searchText.trim()}"` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'Semua Anggota'}
+          onClose={() => setRecapOpen(false)}
+          onStatusMessage={onStatusMessage}
+        />
       )}
     </div>
   );

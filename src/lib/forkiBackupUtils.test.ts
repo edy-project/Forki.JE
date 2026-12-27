@@ -74,3 +74,44 @@ test('parseForkiBackupJson rejects invalid JSON and strips oversized or non-imag
   assert.equal(oversized.validMembers[0].photoDataUrl, null);
   assert.equal(oversized.skippedCount, 1);
 });
+
+test('buildForkiBackupPayload and parseForkiBackupJson preserve safe photoUrl and drop unsafe schemes', () => {
+  const withLink: ForkiMember = {
+    ...sampleMember,
+    hasPhoto: false,
+    photoDataUrl: null,
+    photoUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing',
+  };
+  const payload = buildForkiBackupPayload([withLink], {
+    projectId: 'proj-a',
+    databaseId: 'db-a',
+  });
+  assert.equal(
+    payload.members[0].photoUrl,
+    'https://drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOpQrStUvWx&sz=w600'
+  );
+
+  const parsed = parseForkiBackupJson(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.withPhotosCount, 1);
+  assert.equal(
+    parsed.validMembers[0].photoUrl,
+    'https://drive.google.com/thumbnail?id=1AbCdEfGhIjKlMnOpQrStUvWx&sz=w600'
+  );
+
+  const unsafe = parseForkiBackupJson(
+    JSON.stringify({
+      members: [
+        {
+          noUrut: 1,
+          memberId: 'A.2026120003',
+          name: 'UNSAFE LINK',
+          photoUrl: 'javascript:alert(1)',
+        },
+      ],
+    })
+  );
+  assert.equal(unsafe.ok, true);
+  assert.equal(unsafe.validMembers[0].photoUrl, '');
+  assert.equal(unsafe.withPhotosCount, 0);
+});
