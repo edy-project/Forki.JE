@@ -1,0 +1,431 @@
+import React, { useState } from 'react';
+import { Download, Loader2, UserRound } from 'lucide-react';
+import type { ForkiMember } from '../types';
+
+export const FORKI_CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg';
+export const FORKI_CARD_WIDTH = 1600;
+export const FORKI_CARD_HEIGHT = 1011;
+
+interface ForkiMemberCardProps {
+  member: ForkiMember;
+  showDownloadButton?: boolean;
+  showStatusCaption?: boolean;
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gambar gagal dimuat'));
+    img.src = src;
+  });
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ['-'];
+
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (current) {
+      lines.push(current);
+      if (lines.length === maxLines - 1) {
+        current = word;
+      } else {
+        current = word;
+      }
+    } else {
+      lines.push(word);
+      current = '';
+    }
+    if (lines.length >= maxLines) break;
+  }
+
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+
+  return lines.slice(0, maxLines);
+}
+
+/**
+ * Render the FORKI Kabupaten Jepara digital KARTU ANGGOTA directly over the official
+ * template photo (/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg, 1600x1011).
+ * The real crest, header, angled charcoal bands, curved edge lines, KARTU ANGGOTA title,
+ * and footer accents come directly from the official template image.
+ */
+async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
+  const width = FORKI_CARD_WIDTH;
+  const height = FORKI_CARD_HEIGHT;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak didukung browser.');
+
+  // 1. Base white + official template photo
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  try {
+    const templateImg = await loadImage(FORKI_CARD_TEMPLATE_URL);
+    ctx.drawImage(templateImg, 0, 0, width, height);
+  } catch {
+    // Fallback maroon header/footer if image fails to load
+    ctx.fillStyle = '#5C0404';
+    ctx.fillRect(0, 0, width, 240);
+    ctx.fillRect(0, 934, width, 77);
+  }
+
+  // 2. Seamless gradient-matched maroon data panel covering template sample text
+  const panelX = 472;
+  const panelY = 402;
+  const panelW = 1055; // right edge ~1527
+  const panelH = 439; // bottom edge ~841
+  const panelR = 44;
+  const panelGrad = ctx.createLinearGradient(panelX, 0, panelX + panelW, 0);
+  panelGrad.addColorStop(0, '#600100');
+  panelGrad.addColorStop(0.36, '#780001');
+  panelGrad.addColorStop(0.75, '#8E0000');
+  panelGrad.addColorStop(1, '#990100');
+
+  ctx.fillStyle = panelGrad;
+  ctx.beginPath();
+  ctx.moveTo(panelX, panelY);
+  ctx.lineTo(panelX + panelW - panelR, panelY);
+  ctx.quadraticCurveTo(panelX + panelW, panelY, panelX + panelW, panelY + panelR);
+  ctx.lineTo(panelX + panelW, panelY + panelH - panelR);
+  ctx.quadraticCurveTo(
+    panelX + panelW,
+    panelY + panelH,
+    panelX + panelW - panelR,
+    panelY + panelH
+  );
+  ctx.lineTo(panelX, panelY + panelH);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Rounded photo frame covering template sample photo
+  const outerX = 38;
+  const outerY = 328;
+  const outerW = 444;
+  const outerH = 548;
+  const outerR = 56;
+  const border = 14;
+
+  ctx.fillStyle = '#7E0100';
+  ctx.beginPath();
+  ctx.roundRect(outerX, outerY, outerW, outerH, outerR);
+  ctx.fill();
+
+  const innerX = outerX + border;
+  const innerY = outerY + border;
+  const innerW = outerW - border * 2;
+  const innerH = outerH - border * 2;
+  const innerR = outerR - border;
+
+  ctx.save();
+  ctx.fillStyle = '#F1F5F9';
+  ctx.beginPath();
+  ctx.roundRect(innerX, innerY, innerW, innerH, innerR);
+  ctx.fill();
+  ctx.clip();
+
+  if (member.photoDataUrl) {
+    try {
+      const photoImg = await loadImage(member.photoDataUrl);
+      const scale = Math.max(innerW / photoImg.width, innerH / photoImg.height);
+      const dw = photoImg.width * scale;
+      const dh = photoImg.height * scale;
+      ctx.drawImage(
+        photoImg,
+        innerX + (innerW - dw) / 2,
+        innerY + (innerH - dh) / 2,
+        dw,
+        dh
+      );
+    } catch {
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 28px "Plus Jakarta Sans", Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH / 2);
+    }
+  } else {
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath();
+    ctx.arc(innerX + innerW / 2, innerY + innerH * 0.4, 72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(innerX + innerW / 2, innerY + innerH * 0.85, 130, Math.PI, 0);
+    ctx.fill();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = 'bold 28px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('FOTO ANGGOTA', innerX + innerW / 2, innerY + innerH * 0.9);
+  }
+  ctx.restore();
+
+  // 4. Member fields inside maroon panel (pixel-aligned with original card)
+  const rows: Array<[string, string]> = [
+    ['NAMA', (member.name || '-').toUpperCase()],
+    ['ID', member.memberId || '-'],
+    ['T.T.L', (member.ttl || '-').toUpperCase()],
+    ['ALAMAT', (member.address || '-').toUpperCase()],
+    ['PERGURUAN', (member.perguruan || '-').toUpperCase()],
+  ];
+
+  const rowCentersY = [456, 533, 610, 687, 761];
+  const labelX = 502;
+  const colonX = 768;
+  const valueX = 796;
+  const maxValueW = 1495 - valueX;
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+
+  rows.forEach(([label, value], idx) => {
+    const cy = rowCentersY[idx];
+    ctx.font = '700 35px "Plus Jakarta Sans", Arial, sans-serif';
+    ctx.fillText(label, labelX, cy);
+    ctx.fillText(':', colonX, cy);
+
+    // Prefer single line shrinking down to 28px; wrap to 2 lines if still long (e.g. long address)
+    let fontSize = 35;
+    ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+    while (fontSize > 27 && ctx.measureText(value).width > maxValueW) {
+      fontSize -= 1;
+      ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
+    }
+
+    if (ctx.measureText(value).width <= maxValueW) {
+      ctx.fillText(value, valueX, cy);
+    } else {
+      ctx.font = '700 24px "Plus Jakarta Sans", Arial, sans-serif';
+      const lines = wrapCanvasText(ctx, value, maxValueW, 2);
+      const lineStep = 26;
+      const startY = cy - ((lines.length - 1) * lineStep) / 2;
+      lines.forEach((line, lineIdx) => {
+        ctx.fillText(line, valueX, startY + lineIdx * lineStep);
+      });
+    }
+  });
+
+  // 5. Bottom footer strip covering template's baked-in MASA BERLAKU text
+  const footGrad = ctx.createLinearGradient(8, 0, 740, 0);
+  footGrad.addColorStop(0, '#4A0001');
+  footGrad.addColorStop(0.26, '#570000');
+  footGrad.addColorStop(0.6, '#5F0001');
+  footGrad.addColorStop(1, '#630100');
+  ctx.fillStyle = footGrad;
+  ctx.fillRect(8, 944, 730, 56);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 32px "Plus Jakarta Sans", Arial, sans-serif';
+  ctx.fillText(`MASA BERLAKU  :  ${(member.validUntil || '-').toUpperCase()}`, 20, 971);
+
+  return canvas.toDataURL('image/png');
+}
+
+export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
+  member,
+  showDownloadButton = true,
+  showStatusCaption = true,
+}) => {
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      const dataUrl = await renderForkiCardToPng(member);
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `Kartu_FORKI_${member.memberKey}.png`;
+      a.click();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const infoRows: Array<{ label: string; value: string; mono?: boolean; topPct: string }> = [
+    { label: 'NAMA', value: (member.name || '-').toUpperCase(), topPct: '12.3%' },
+    { label: 'ID', value: member.memberId || '-', mono: true, topPct: '29.8%' },
+    { label: 'T.T.L', value: (member.ttl || '-').toUpperCase(), topPct: '47.4%' },
+    { label: 'ALAMAT', value: (member.address || '-').toUpperCase(), topPct: '64.9%' },
+    { label: 'PERGURUAN', value: (member.perguruan || '-').toUpperCase(), topPct: '81.8%' },
+  ];
+
+  return (
+    <div className="space-y-3">
+      {/* Container-scaled official card matching /assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg */}
+      <div
+        className="relative w-full overflow-hidden rounded-xl border border-slate-300 bg-white shadow-md select-none [container-type:inline-size]"
+        style={{ aspectRatio: `${FORKI_CARD_WIDTH} / ${FORKI_CARD_HEIGHT}` }}
+        aria-label={`Kartu Anggota ${member.name}`}
+      >
+        {/* Official Template Photo Layer (preserves crest, header, angled bands, title & footer) */}
+        <img
+          src={FORKI_CARD_TEMPLATE_URL}
+          alt="Template Resmi Kartu Anggota FORKI Kabupaten Jepara"
+          className="block h-full w-full object-cover"
+          draggable={false}
+        />
+
+        {/* Dynamic Maroon Data Panel Overlay (x: 472..1527, y: 402..841 on 1600x1011) */}
+        <div
+          className="absolute"
+          style={{
+            left: '29.5%',
+            top: '39.76%',
+            width: '65.94%',
+            height: '43.42%',
+            borderTopRightRadius: '2.75cqw',
+            borderBottomRightRadius: '2.75cqw',
+            background: 'linear-gradient(90deg, #600100 0%, #780001 36%, #8E0000 75%, #990100 100%)',
+          }}
+        >
+          {infoRows.map((row) => (
+            <div
+              key={row.label}
+              className="absolute left-[2.8%] right-[2.8%] grid -translate-y-1/2 items-center text-white"
+              style={{
+                top: row.topPct,
+                gridTemplateColumns: '25.5% 2.8% minmax(0, 1fr)',
+                fontSize: '2.1cqw',
+                lineHeight: 1.12,
+              }}
+            >
+              <span className="font-bold tracking-wide">{row.label}</span>
+              <span aria-hidden="true" className="font-bold">
+                :
+              </span>
+              <span
+                className={`font-bold ${row.mono ? 'font-mono tracking-wider' : ''}`}
+                style={{
+                  fontSize:
+                    row.value.length > 42
+                      ? '1.45cqw'
+                      : row.value.length > 30
+                        ? '1.72cqw'
+                        : '2.1cqw',
+                }}
+              >
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Dynamic Rounded Photo Frame Overlay (outer x: 38..482, y: 328..876 on 1600x1011) */}
+        <div
+          className="absolute overflow-hidden bg-[#7E0100]"
+          style={{
+            left: '2.375%',
+            top: '32.44%',
+            width: '27.75%',
+            height: '54.2%',
+            borderRadius: '3.5cqw',
+            padding: '0.88cqw',
+          }}
+        >
+          <div
+            className="flex h-full w-full items-center justify-center overflow-hidden bg-slate-100"
+            style={{ borderRadius: '2.65cqw' }}
+          >
+            {member.photoDataUrl ? (
+              <img
+                src={member.photoDataUrl}
+                alt={`Foto ${member.name}`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-[0.6cqw] text-slate-400">
+                <UserRound style={{ width: '9cqw', height: '9cqw' }} aria-hidden="true" />
+                <span
+                  className="font-bold tracking-wider text-slate-500"
+                  style={{ fontSize: '1.55cqw' }}
+                >
+                  FOTO ANGGOTA
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Dynamic Footer Validity Overlay (x: 8..738, y: 944..1000 on 1600x1011) */}
+        <div
+          className="absolute flex items-center"
+          style={{
+            left: '0.5%',
+            top: '93.37%',
+            width: '45.6%',
+            height: '5.54%',
+            background: 'linear-gradient(90deg, #4A0001 0%, #570000 26%, #5F0001 60%, #630100 100%)',
+            paddingLeft: '0.75cqw',
+          }}
+        >
+          <span
+            className="whitespace-nowrap font-bold tracking-wide text-white"
+            style={{ fontSize: '2.0cqw', lineHeight: 1 }}
+          >
+            MASA BERLAKU <span className="mx-[0.4cqw]">:</span>{' '}
+            {(member.validUntil || '-').toUpperCase()}
+          </span>
+        </div>
+      </div>
+
+      {(showStatusCaption || showDownloadButton) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {showStatusCaption ? (
+            <p className="text-xs text-slate-600">
+              Status Keanggotaan:{' '}
+              <span
+                className={`font-semibold ${
+                  member.status === 'aktif' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {member.status === 'aktif' ? 'Anggota Aktif' : 'Nonaktif'}
+              </span>
+            </p>
+          ) : (
+            <span />
+          )}
+
+          {showDownloadButton && (
+            <button
+              type="button"
+              onClick={() => void handleDownload()}
+              disabled={downloading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-60"
+            >
+              {downloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-4 w-4" aria-hidden="true" />
+              )}
+              Unduh Kartu Anggota (PNG)
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
