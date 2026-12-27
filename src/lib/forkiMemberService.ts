@@ -21,7 +21,8 @@ import {
   type QuerySnapshot,
 } from 'firebase/firestore';
 import Papa from 'papaparse';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, isSupabaseMode, OperationType } from './firebase';
+import { callSupabaseRpc, requireSupabaseAdminToken } from './supabaseClient';
 import type { CsvForkiMemberInput, ForkiMember, ForkiMemberInput } from '../types';
 import {
   DEFAULT_FORKI_VALID_UNTIL,
@@ -38,6 +39,10 @@ export const FORKI_MEMBER_PHOTOS_COLLECTION = 'forkiMemberPhotos';
 function toDate(val: unknown): Date | null {
   if (val instanceof Timestamp) return val.toDate();
   if (val instanceof Date) return val;
+  if (typeof val === 'string' && val) {
+    const parsed = new Date(val);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
   return null;
 }
 
@@ -57,6 +62,7 @@ function mapForkiMemberDoc(id: string, data: Record<string, unknown>): ForkiMemb
     createdBy: String(data.createdBy || ''),
     createdAt: toDate(data.createdAt),
     updatedAt: toDate(data.updatedAt),
+    ...(typeof data.photoDataUrl === 'string' ? { photoDataUrl: data.photoDataUrl } : {}),
   };
 }
 
@@ -76,6 +82,15 @@ function sortByNoUrut(items: ForkiMember[]): ForkiMember[] {
 export async function lookupForkiMemberById(rawId: string): Promise<ForkiMember | null> {
   const memberKey = normalizeForkiMemberKey(rawId);
   if (!memberKey) return null;
+
+  if (isSupabaseMode()) {
+    const row = await callSupabaseRpc<Record<string, unknown> | null>('forki_lookup_member', {
+      p_member_id: rawId.trim(),
+    });
+    if (!row) return null;
+    return mapForkiMemberDoc(String(row.memberKey || memberKey), row);
+  }
+
   const path = `${FORKI_MEMBERS_COLLECTION}/${memberKey}`;
   try {
     const snap = await getDoc(doc(db, FORKI_MEMBERS_COLLECTION, memberKey));
@@ -95,6 +110,16 @@ export async function lookupForkiMemberById(rawId: string): Promise<ForkiMember 
 export async function loadForkiMemberPhoto(memberKey: string): Promise<string | null> {
   const key = normalizeForkiMemberKey(memberKey);
   if (!key) return null;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const photo = await callSupabaseRpc<string | null>('forki_member_photo_get', {
+      p_token: token,
+      p_member_key: key,
+    });
+    return typeof photo === 'string' && photo ? photo : null;
+  }
+
   const path = `${FORKI_MEMBER_PHOTOS_COLLECTION}/${key}`;
   try {
     const snap = await getDoc(doc(db, FORKI_MEMBER_PHOTOS_COLLECTION, key));
@@ -107,6 +132,14 @@ export async function loadForkiMemberPhoto(memberKey: string): Promise<string | 
 }
 
 export async function fetchForkiMembersCount(): Promise<number> {
+  if (isSupabaseMode()) {
+    try {
+      const token = requireSupabaseAdminToken();
+      return (await callSupabaseRpc<number>('forki_members_count', { p_token: token })) ?? 0;
+    } catch {
+      return 0;
+    }
+  }
   try {
     const snap = await getCountFromServer(collection(db, FORKI_MEMBERS_COLLECTION));
     return snap.data().count;
@@ -125,6 +158,23 @@ export async function fetchForkiMembersPage(options: {
   hasMore: boolean;
 }> {
   const pageSize = Math.min(Math.max(options.pageSize ?? 50, 1), 100);
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
+      p_token: token,
+      p_limit: pageSize,
+      p_offset: 0,
+      p_status: options.statusFilter || 'all',
+      p_search: '',
+    });
+    return {
+      items: (rows || []).map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)),
+      lastDoc: null,
+      hasMore: false,
+    };
+  }
+
   const path = FORKI_MEMBERS_COLLECTION;
   try {
     const constraints: QueryConstraint[] = [];
@@ -154,6 +204,19 @@ export async function fetchForkiMembersPage(options: {
 export async function searchForkiMembersByName(prefix: string): Promise<ForkiMember[]> {
   const cleaned = prefix.trim().toLowerCase();
   if (!cleaned) return [];
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
+      p_token: token,
+      p_limit: 50,
+      p_offset: 0,
+      p_status: 'all',
+      p_search: cleaned,
+    });
+    return sortByNoUrut((rows || []).map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)));
+  }
+
   const path = FORKI_MEMBERS_COLLECTION;
   try {
     const snap = await getDocs(
@@ -174,17 +237,41 @@ export async function searchForkiMembersByName(prefix: string): Promise<ForkiMem
 }
 
 export async function upsertForkiMember(input: ForkiMemberInput): Promise<ForkiMember> {
+  const validated = validateForkiMemberInput(input);
+  if (!validated.ok || !validated.data) {
+    throw new Error(validated.error || 'Data atlet tidak valid.');
+  }
+  const fields = validated.data;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const saved = await callSupabaseRpc<Record<string, unknown>>('forki_members_upsert', {
+      p_token: token,
+      p_payload: {
+        noUrut: fields.noUrut,
+        memberKey: fields.memberKey,
+        memberId: fields.memberId,
+        name: fields.name,
+        ttl: fields.ttl,
+        address: fields.address,
+        perguruan: fields.perguruan,
+        validUntil: fields.validUntil,
+        status: fields.status,
+        photoDataUrl: input.photoDataUrl || null,
+        removePhoto: Boolean(input.removePhoto),
+      },
+    });
+    return {
+      ...mapForkiMemberDoc(fields.memberKey, saved),
+      photoDataUrl: input.photoDataUrl ? input.photoDataUrl : input.removePhoto ? null : undefined,
+    };
+  }
+
   const uid = auth.currentUser?.uid;
   if (!uid) {
     throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
   }
 
-  const validated = validateForkiMemberInput(input);
-  if (!validated.ok || !validated.data) {
-    throw new Error(validated.error || 'Data atlet tidak valid.');
-  }
-
-  const fields = validated.data;
   const memberRef = doc(db, FORKI_MEMBERS_COLLECTION, fields.memberKey);
   const photoRef = doc(db, FORKI_MEMBER_PHOTOS_COLLECTION, fields.memberKey);
   const path = `${FORKI_MEMBERS_COLLECTION}/${fields.memberKey}`;
@@ -256,6 +343,16 @@ export async function upsertForkiMember(input: ForkiMemberInput): Promise<ForkiM
 export async function deleteForkiMember(memberKey: string): Promise<void> {
   const key = normalizeForkiMemberKey(memberKey);
   if (!key) return;
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    await callSupabaseRpc('forki_members_delete', {
+      p_token: token,
+      p_member_key: key,
+    });
+    return;
+  }
+
   const path = `${FORKI_MEMBERS_COLLECTION}/${key}`;
   try {
     await deleteDoc(doc(db, FORKI_MEMBER_PHOTOS_COLLECTION, key)).catch(() => undefined);
@@ -269,11 +366,6 @@ export async function importForkiMembersBatch(
   rows: CsvForkiMemberInput[],
   onProgress?: (done: number, total: number) => void
 ): Promise<{ imported: number; skipped: number }> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) {
-    throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
-  }
-
   let imported = 0;
   let skipped = 0;
   const validRows = [];
@@ -289,6 +381,27 @@ export async function importForkiMembersBatch(
     } else {
       skipped += 1;
     }
+  }
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const chunkSize = 100;
+    for (let i = 0; i < validRows.length; i += chunkSize) {
+      const chunk = validRows.slice(i, i + chunkSize);
+      const res = await callSupabaseRpc<{ imported: number; skipped: number }>(
+        'forki_members_import_batch',
+        { p_token: token, p_items: chunk }
+      );
+      imported += res?.imported ?? 0;
+      skipped += res?.skipped ?? 0;
+      onProgress?.(Math.min(i + chunk.length, validRows.length), validRows.length);
+    }
+    return { imported, skipped };
+  }
+
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
   }
 
   const chunkSize = 120;
@@ -347,6 +460,18 @@ export function buildForkiTemplateCsv(): string {
  * for accurate Per Perguruan and Per Kecamatan breakdowns.
  */
 export async function fetchAllForkiMembers(maxDocs = 500): Promise<ForkiMember[]> {
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    const rows = await callSupabaseRpc<Array<Record<string, unknown>>>('forki_members_list', {
+      p_token: token,
+      p_limit: Math.min(maxDocs, 2000),
+      p_offset: 0,
+      p_status: 'all',
+      p_search: '',
+    });
+    return sortByNoUrut((rows || []).map((r) => mapForkiMemberDoc(String(r.memberKey || ''), r)));
+  }
+
   const path = FORKI_MEMBERS_COLLECTION;
   const members: ForkiMember[] = [];
   let cursor: QueryDocumentSnapshot | null = null;
@@ -393,4 +518,162 @@ export async function exportForkiMembersCsv(subset?: ForkiMember[]): Promise<str
       m.memberId,
     ]),
   });
+}
+
+/**
+ * Load all Forki.JE member documents (and optionally compressed photos for members with hasPhoto=true)
+ * so the database can be exported as a portable JSON backup file.
+ */
+export async function exportForkiDatabaseMembers(options?: {
+  includePhotos?: boolean;
+  onProgress?: (done: number, total: number) => void;
+}): Promise<ForkiMember[]> {
+  const members = await fetchAllForkiMembers(2000);
+  if (!options?.includePhotos) {
+    options?.onProgress?.(members.length, members.length);
+    return members;
+  }
+
+  const withPhotos = members.filter((m) => m.hasPhoto);
+  let done = 0;
+  const chunkSize = 5;
+  for (let i = 0; i < withPhotos.length; i += chunkSize) {
+    const chunk = withPhotos.slice(i, i + chunkSize);
+    await Promise.all(
+      chunk.map(async (m) => {
+        m.photoDataUrl = await loadForkiMemberPhoto(m.memberKey).catch(() => null);
+        done += 1;
+        options.onProgress?.(done, withPhotos.length);
+      })
+    );
+  }
+  return members;
+}
+
+/**
+ * Import validated member backup records (and optional photos) directly into the active backend.
+ */
+export async function importForkiBackupMembers(
+  items: ForkiMemberInput[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ imported: number; photosImported: number; skipped: number }> {
+  const validItems: Array<{
+    validated: NonNullable<ReturnType<typeof validateForkiMemberInput>['data']>;
+    photoDataUrl: string | null;
+  }> = [];
+  let skipped = 0;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const res = validateForkiMemberInput({
+      ...item,
+      noUrut: item.noUrut && item.noUrut > 0 ? item.noUrut : i + 1,
+    });
+    if (!res.ok || !res.data) {
+      skipped += 1;
+      continue;
+    }
+    const safePhoto =
+      typeof item.photoDataUrl === 'string' && item.photoDataUrl.startsWith('data:image/')
+        ? item.photoDataUrl
+        : null;
+    validItems.push({ validated: res.data, photoDataUrl: safePhoto });
+  }
+
+  if (isSupabaseMode()) {
+    const token = requireSupabaseAdminToken();
+    let imported = 0;
+    let photosImported = 0;
+    const chunkSize = 25;
+    for (let i = 0; i < validItems.length; i += chunkSize) {
+      const chunk = validItems.slice(i, i + chunkSize).map((e) => ({
+        ...e.validated,
+        photoDataUrl: e.photoDataUrl,
+      }));
+      const res = await callSupabaseRpc<{
+        imported: number;
+        photosImported: number;
+        skipped: number;
+      }>('forki_members_import_batch', {
+        p_token: token,
+        p_items: chunk,
+      });
+      imported += res?.imported ?? 0;
+      photosImported += res?.photosImported ?? 0;
+      skipped += res?.skipped ?? 0;
+      onProgress?.(Math.min(i + chunk.length, validItems.length), validItems.length);
+    }
+    return { imported, photosImported, skipped };
+  }
+
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error('Silakan masuk sebagai Admin terlebih dahulu.');
+  }
+
+  let imported = 0;
+  let photosImported = 0;
+  const totalWork = validItems.length;
+  const chunkSize = 100;
+
+  for (let i = 0; i < validItems.length; i += chunkSize) {
+    const chunk = validItems.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const entry of chunk) {
+      const m = entry.validated;
+      const memberRef = doc(db, FORKI_MEMBERS_COLLECTION, m.memberKey);
+      batch.set(memberRef, {
+        noUrut: m.noUrut,
+        memberKey: m.memberKey,
+        memberId: m.memberId,
+        name: m.name,
+        nameLower: m.nameLower,
+        ttl: m.ttl,
+        address: m.address,
+        perguruan: m.perguruan,
+        validUntil: m.validUntil,
+        status: m.status,
+        hasPhoto: Boolean(entry.photoDataUrl),
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      imported += chunk.length;
+      onProgress?.(imported, totalWork);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, FORKI_MEMBERS_COLLECTION);
+    }
+
+    const photosInChunk = chunk.filter((entry) => Boolean(entry.photoDataUrl));
+    const photoBatchSize = 5;
+    for (let j = 0; j < photosInChunk.length; j += photoBatchSize) {
+      const pChunk = photosInChunk.slice(j, j + photoBatchSize);
+      await Promise.all(
+        pChunk.map(async (entry) => {
+          if (!entry.photoDataUrl) return;
+          const photoRef = doc(db, FORKI_MEMBER_PHOTOS_COLLECTION, entry.validated.memberKey);
+          try {
+            await setDoc(photoRef, {
+              memberKey: entry.validated.memberKey,
+              photoDataUrl: entry.photoDataUrl,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+            photosImported += 1;
+          } catch (err) {
+            handleFirestoreError(
+              err,
+              OperationType.WRITE,
+              `${FORKI_MEMBER_PHOTOS_COLLECTION}/${entry.validated.memberKey}`
+            );
+          }
+        })
+      );
+    }
+  }
+
+  return { imported, photosImported, skipped };
 }

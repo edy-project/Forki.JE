@@ -356,14 +356,25 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            {view === 'officers' ? 'Akun Panitia' : 'Pengaturan & QR'}
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            {view === 'officers'
-              ? 'Kelola akun login panitia tanpa Gmail (ID & PIN) atau impor lewat CSV.'
-              : 'Ubah nama acara, atur barcode live menu Peserta, dan impor data peserta CSV.'}
-          </p>
+          {view === 'officers' ? (
+            <>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                Akun Panitia
+              </h1>
+              <p className="mt-1 text-sm text-slate-600">
+                Kelola akun login panitia tanpa Gmail (ID &amp; PIN) atau impor lewat CSV.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-base font-bold text-slate-900">
+                QR Menu Peserta &amp; Data Acara
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-600">
+                Ubah nama acara, atur barcode live menu Peserta, dan impor data peserta CSV.
+              </p>
+            </>
+          )}
         </div>
 
         {view === 'settings' && (

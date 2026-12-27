@@ -35,3 +35,14 @@
 14. Unauthenticated `create` on `/forkiMembers/A_2026120001` -> DENIED.
 15. Admin shadow-field injection (`extraField: true`) on `/forkiMembers/A_2026120001` -> DENIED.
 16. Admin writing oversized `photoDataUrl` (> 300KB) or orphaned photo without parent member doc -> DENIED.
+
+## Registered Admin Accounts (`/admins/{adminUid}`)
+1. Only Root Admins (`leptop.b480@gmail.com` verified or configured password admins) may `list`, `create`, `update`, or `delete` documents in `/admins/{adminUid}`.
+2. A signed-in user may `get` only their own `/admins/{request.auth.uid}` status document.
+3. Registered admins with `active == true` receive full admin permissions via `isBootstrappedAdmin()` (recursion-free since `/admins` strictly checks `isRootAdmin()`).
+4. `uid`, `email`, `createdBy`, and `createdAt` are immutable after creation.
+
+### Additional Adversarial Payloads
+17. Unprivileged user creating their own `/admins/{selfUid}` doc -> DENIED.
+18. Registered (non-root) admin listing or deleting other `/admins/{otherUid}` docs -> DENIED.
+

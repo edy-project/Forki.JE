@@ -25,6 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const rulesSrc = path.resolve(__dirname, 'firestore.rules');
+          if (fs.existsSync(distDir) && fs.existsSync(rulesSrc)) {
+            const rawRules = fs.readFileSync(rulesSrc, 'utf8');
+            const templateRules = rawRules.replace(
+              /leptop\.b480@gmail\.com/g,
+              'emailanda@gmail.com'
+            );
+            fs.writeFileSync(path.resolve(distDir, 'firestore.rules'), templateRules, 'utf8');
+          }
         },
       },
     ],

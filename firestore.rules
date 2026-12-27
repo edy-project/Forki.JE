@@ -45,9 +45,19 @@ service cloud.firestore {
         ];
     }
 
-    function isBootstrappedAdmin() {
+    function isRootAdmin() {
       return (isVerifiedUser() && request.auth.token.email == 'leptop.b480@gmail.com')
         || isPasswordAdmin();
+    }
+
+    function isRegisteredAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isRootAdmin() || isRegisteredAdmin();
     }
 
     function eventPath(eventId) {
@@ -324,6 +334,19 @@ service cloud.firestore {
         && isValidForkiMemberKey(data.memberKey)
         && data.photoDataUrl is string && data.photoDataUrl.size() >= 1 && data.photoDataUrl.size() <= 300000
         && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAccount(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.uid == adminUid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.active is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -607,6 +630,30 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if isBootstrappedAdmin() && isValidForkiMemberKey(memberKey);
+    }
+
+    // Admin accounts directory (managed strictly by root admins; recursion-free!)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (
+        isRootAdmin() || (isSignedIn() && request.auth.uid == adminUid)
+      );
+      allow list: if isRootAdmin();
+      allow create: if isRootAdmin()
+        && isValidId(adminUid)
+        && isValidAdminAccount(incoming(), adminUid)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isRootAdmin()
+        && isValidId(adminUid)
+        && isValidAdminAccount(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'active', 'updatedAt']);
+      allow delete: if isRootAdmin() && isValidId(adminUid);
     }
   }
 }

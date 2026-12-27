@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { isSupabaseMode } from '../lib/firebase';
 
 interface AuthLandingProps {
   defaultEventId: string;
@@ -254,6 +255,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   </button>
                 </form>
 
+                {!isSupabaseMode() && (
                 <div className="border-t border-slate-100 pt-3 text-center">
                   <button
                     type="button"
@@ -265,6 +267,7 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                     Atau masuk dengan Google (cadangan)
                   </button>
                 </div>
+                )}
               </div>
             )}
 

@@ -240,12 +240,16 @@ function settingsPayloadFromConfig(config: CertificateConfig) {
 
 // ---------- Events ----------
 
-export async function listOwnedEvents(user: User): Promise<EventDoc[]> {
+export async function listOwnedEvents(
+  user: User,
+  isRegisteredAdmin = false
+): Promise<EventDoc[]> {
   const path = 'events';
   try {
-    const q = isBootstrappedAdminEmail(user.email)
-      ? query(collection(db, path), limit(25))
-      : query(collection(db, path), where('ownerId', '==', user.uid), limit(25));
+    const q =
+      isBootstrappedAdminEmail(user.email) || isRegisteredAdmin
+        ? query(collection(db, path), limit(25))
+        : query(collection(db, path), where('ownerId', '==', user.uid), limit(25));
     const snap = await getDocs(q);
     return snap.docs.map((d) => mapEventDoc(d.id, d.data() as Record<string, unknown>));
   } catch (error) {

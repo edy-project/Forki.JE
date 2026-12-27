@@ -206,6 +206,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["memberKey", "photoDataUrl", "updatedBy", "updatedAt"]
+    },
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Daftar akun Admin tambahan yang dibuat oleh Admin Utama untuk mengakses penuh Forki.JE.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "active", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -252,6 +267,10 @@
     "/forkiMemberPhotos/{memberKey}": {
       "schema": { "$ref": "#/entities/ForkiMemberPhoto" },
       "description": "Foto kartu anggota Forki.JE yang terpisah untuk efisiensi pembacaan."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminAccount" },
+      "description": "Daftar akun Admin tambahan aktif yang dikelola oleh Admin Utama."
     }
   }
 }

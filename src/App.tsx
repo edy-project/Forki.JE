@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type { QueryDocumentSnapshot } from 'firebase/firestore';
 import {
+  Database,
   IdCard,
   LayoutTemplate,
   ListOrdered,
@@ -11,6 +12,7 @@ import {
   QrCode,
   RefreshCw,
   Settings,
+  ShieldCheck,
   UserPlus,
   Users,
   X,
@@ -31,10 +33,16 @@ import type {
 } from './types';
 import {
   auth,
+  isSupabaseMode,
   signInWithAdminPassword,
   signInWithGoogle,
   signOutUser,
 } from './lib/firebase';
+import {
+  callSupabaseRpc,
+  requireSupabaseAdminToken,
+  subscribeSupabaseAdmin,
+} from './lib/supabaseClient';
 import {
   createEventWithOwner,
   deleteOfficerAccount,
@@ -85,6 +93,9 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { BarcodeCardModal, PrintableCardsSheet } from './components/BarcodeCardModal';
 import { ForkiMembersPanel } from './components/ForkiMembersPanel';
 import { ForkiCardEditor } from './components/ForkiCardEditor';
+import { FirebaseDatabasePanel } from './components/FirebaseDatabasePanel';
+import { AdminAccountsPanel } from './components/AdminAccountsPanel';
+import { isActiveRegisteredAdmin } from './lib/adminAccountService';
 
 const STORAGE_LAST_EVENT = 'sertifikat_lomba_last_event';
 
@@ -212,6 +223,7 @@ function MainApp() {
 
   // Workspace state
   const [activeTab, setActiveTab] = useState<AppTab>('queue');
+  const [settingsSubTab, setSettingsSubTab] = useState<'qr' | 'admin' | 'database'>('qr');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
@@ -290,8 +302,10 @@ function MainApp() {
           return;
         }
         const member = await getMemberDoc(eventId, signedInUser.uid);
-        const isSuperOrOwner =
-          isBootstrappedAdminEmail(signedInUser.email) || ev.ownerId === signedInUser.uid;
+        const registeredAdmin =
+          isBootstrappedAdminEmail(signedInUser.email) ||
+          (await isActiveRegisteredAdmin(signedInUser.uid));
+        const isSuperOrOwner = registeredAdmin || ev.ownerId === signedInUser.uid;
 
         if (member && member.active) {
           setCurrentMember(member);
@@ -362,13 +376,26 @@ function MainApp() {
     [loadEventTemplateAssets]
   );
 
-  // Live real-time listener on global app config (/config/app) so EVERY laptop/tablet updates QR & default event instantly
+  // Live real-time listener on global app config (/config/app or Supabase forki_settings)
   useEffect(() => {
     const fromUrl = new URLSearchParams(window.location.search).get('event');
     const urlSlug = fromUrl ? sanitizeEventSlug(fromUrl) : '';
     if (urlSlug) {
       setDefaultEventId(urlSlug);
       setPendingEventId(urlSlug);
+    }
+    if (isSupabaseMode()) {
+      void callSupabaseRpc<{ portalQrCode?: string; portalQrLabel?: string }>(
+        'forki_get_portal_config'
+      )
+        .then((cfg) => {
+          if (!cfg) return;
+          setPortalQrCode(cfg.portalQrCode || 'FORKI-JEPARA');
+          setPortalQrLabel(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
+          setDefaultEventTitle(cfg.portalQrLabel || 'Forki.JE - Kabupaten Jepara');
+        })
+        .catch(() => undefined);
+      return;
     }
     const unsub = subscribeAppConfig((cfg) => {
       if (!cfg) return;
@@ -389,8 +416,69 @@ function MainApp() {
     return unsub;
   }, []);
 
-  // Firebase Auth listener + non-Gmail officer session restore
+  // Auth listener: Supabase session in memory (self-hosted mode) or Firebase Auth
   useEffect(() => {
+    if (isSupabaseMode()) {
+      const unsub = subscribeSupabaseAdmin((admin) => {
+        setAuthReady(true);
+        if (admin) {
+          const fakeUser = {
+            uid: admin.uid,
+            email: admin.email,
+            displayName: admin.displayName,
+            emailVerified: true,
+            isAnonymous: false,
+            providerData: [
+              {
+                providerId: 'password',
+                uid: admin.uid,
+                email: admin.email,
+                displayName: admin.displayName,
+                phoneNumber: null,
+                photoURL: null,
+              },
+            ],
+          } as unknown as User;
+          const virtualEvent: EventDoc = {
+            eventId: 'acara-utama',
+            title: portalQrLabel || 'Forki.JE - Kabupaten Jepara',
+            ownerId: admin.uid,
+            totalParticipants: 0,
+            printedCount: 0,
+            downloadedCount: 0,
+            printQueueCount: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          const virtualMember: MemberDoc = {
+            uid: admin.uid,
+            officerId: 'ADMIN',
+            displayName: admin.displayName,
+            email: admin.email,
+            role: 'admin',
+            active: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          setUser(fakeUser);
+          setActiveEvent(virtualEvent);
+          setCurrentMember(virtualMember);
+          setOwnedEvents([virtualEvent]);
+          setPendingMember(null);
+          setGateError(null);
+          setBootstrappingAdmin(false);
+        } else {
+          setUser(null);
+          setActiveEvent(null);
+          setCurrentMember(null);
+          setPendingMember(null);
+          setOwnedEvents([]);
+          setBootstrappingAdmin(false);
+        }
+      });
+      return unsub;
+    }
+
     const unsub = onAuthStateChanged(auth, (signedInUser) => {
       setUser(signedInUser);
       setAuthReady(true);
@@ -399,7 +487,10 @@ function MainApp() {
           setBootstrappingAdmin(true);
           setGateError(null);
           try {
-            const events = await listOwnedEvents(signedInUser);
+            const registeredAdmin =
+              isBootstrappedAdminEmail(signedInUser.email) ||
+              (await isActiveRegisteredAdmin(signedInUser.uid));
+            const events = await listOwnedEvents(signedInUser, registeredAdmin);
             setOwnedEvents(events);
             const fromUrl = new URLSearchParams(window.location.search).get('event');
             const cachedSlug = localStorage.getItem(STORAGE_LAST_EVENT) || '';
@@ -414,8 +505,8 @@ function MainApp() {
               }
             }
 
-            // Auto-create starter event for bootstrapped Admin on very first login so ALL Admin menus open immediately
-            if (!initialSlug && isBootstrappedAdminEmail(signedInUser.email)) {
+            // Auto-create starter event for bootstrapped/registered Admin on very first login so ALL Admin menus open immediately
+            if (!initialSlug && registeredAdmin) {
               const starterSlug = 'acara-utama';
               const existingStarter = await getEventDoc(starterSlug);
               const ev = existingStarter
@@ -452,7 +543,7 @@ function MainApp() {
 
   // Real-time lightweight listener on 1 single event doc (totalParticipants & printedCount)
   useEffect(() => {
-    if (!activeEvent?.eventId) return;
+    if (isSupabaseMode() || !activeEvent?.eventId) return;
     const unsub = subscribeEvent(activeEvent.eventId, (updated) => {
       if (updated) setActiveEvent(updated);
     });
@@ -461,7 +552,7 @@ function MainApp() {
 
   // Real-time waiting Print Queue listener (only active waiting tickets!)
   useEffect(() => {
-    if (!activeEvent?.eventId || !currentMember) {
+    if (isSupabaseMode() || !activeEvent?.eventId || !currentMember) {
       setQueueItems([]);
       return;
     }
@@ -640,7 +731,9 @@ function MainApp() {
         return;
       }
       const existing = await getMemberDoc(slug, user.uid);
-      if (existing?.active || isBootstrappedAdminEmail(user.email) || ev.ownerId === user.uid) {
+      const registeredAdmin =
+        isBootstrappedAdminEmail(user.email) || (await isActiveRegisteredAdmin(user.uid));
+      if (existing?.active || registeredAdmin || ev.ownerId === user.uid) {
         await openEventWorkspace(slug, user);
         return;
       }
@@ -1252,8 +1345,72 @@ function MainApp() {
             )}
 
             {(activeTab === 'officers' || activeTab === 'settings') && isAdmin && (
-              <TeamAndImportPanel
-                view={activeTab}
+              <div className="space-y-5">
+                {activeTab === 'settings' && (
+                  <>
+                    <div>
+                      <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                        Pengaturan &amp; QR
+                      </h1>
+                      <p className="mt-1 text-sm text-slate-600">
+                        Kelola QR menu peserta, akun Admin, ganti password, serta backup dan impor
+                        database Firebase.
+                      </p>
+                    </div>
+                    <div
+                      className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
+                      role="tablist"
+                      aria-label="Bagian Pengaturan"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={settingsSubTab === 'qr'}
+                        onClick={() => setSettingsSubTab('qr')}
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
+                          settingsSubTab === 'qr'
+                            ? 'bg-white text-[#1E3A5F] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                        QR &amp; Acara
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={settingsSubTab === 'admin'}
+                        onClick={() => setSettingsSubTab('admin')}
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
+                          settingsSubTab === 'admin'
+                            ? 'bg-white text-[#1E3A5F] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Akun Admin &amp; Password
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={settingsSubTab === 'database'}
+                        onClick={() => setSettingsSubTab('database')}
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold transition-colors ${
+                          settingsSubTab === 'database'
+                            ? 'bg-white text-[#7D0606] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                        Database &amp; Backup
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {(activeTab === 'officers' || settingsSubTab === 'qr') && (
+                  <TeamAndImportPanel
+                    view={activeTab}
                 event={activeEvent}
                 defaultEventId={defaultEventId}
                 portalQrCode={portalQrCode}
@@ -1284,6 +1441,18 @@ function MainApp() {
                   setStatusBanner(`Nama acara berhasil diperbarui menjadi "${newTitle}".`);
                 }}
                 onSavePortalQr={async (nextQrCode: string, nextQrLabel: string) => {
+                  if (isSupabaseMode()) {
+                    const token = requireSupabaseAdminToken();
+                    await callSupabaseRpc('forki_save_portal_config', {
+                      p_token: token,
+                      p_qr_code: nextQrCode.trim(),
+                      p_qr_label: nextQrLabel.trim(),
+                    });
+                    setPortalQrCode(nextQrCode.trim());
+                    setPortalQrLabel(nextQrLabel.trim());
+                    setStatusBanner('Barcode / QR menu Peserta berhasil disimpan ke Supabase.');
+                    return;
+                  }
                   const targetEventId = defaultEventId || activeEvent.eventId;
                   const targetTitle = defaultEventTitle || activeEvent.title;
                   await saveAppConfig(targetEventId, targetTitle, {
@@ -1356,7 +1525,37 @@ function MainApp() {
                   );
                 }}
                 isExporting={isExporting}
-              />
+                  />
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'admin' && user && (
+                  <AdminAccountsPanel
+                    currentUser={user}
+                    isRootAdmin={isSupabaseMode() || isBootstrappedAdminEmail(user.email)}
+                    onStatusMessage={(msg) => setStatusBanner(msg)}
+                    onConfirmDelete={(account, onConfirmed) =>
+                      setConfirmState({
+                        isOpen: true,
+                        title: `Hapus Akses Admin ${account.email}?`,
+                        description: `Akun ${account.displayName} (${account.email}) tidak akan lagi memiliki akses Admin ke database Forki.JE.`,
+                        confirmLabel: 'Hapus Akses',
+                        tone: 'danger',
+                        onConfirm: onConfirmed,
+                      })
+                    }
+                  />
+                )}
+
+                {activeTab === 'settings' && settingsSubTab === 'database' && (
+                  <FirebaseDatabasePanel
+                    onStatusMessage={(msg) => setStatusBanner(msg)}
+                    onCreateNewWorkspace={() => {
+                      setActiveEvent(null);
+                      setCurrentMember(null);
+                    }}
+                  />
+                )}
+              </div>
             )}
           </main>
         </div>
