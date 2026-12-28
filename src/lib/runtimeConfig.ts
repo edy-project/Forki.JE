@@ -47,15 +47,24 @@ function isNonEmptyRealValue(value: unknown): value is string {
   return !PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
-function isValidSupabaseUrl(value: unknown): value is string {
-  if (!isNonEmptyRealValue(value)) return false;
-  const trimmed = value.trim().replace(/\/+$/, '');
+export function normalizeSupabaseBaseUrl(value: unknown): string | null {
+  if (!isNonEmptyRealValue(value)) return null;
+  const cleaned = value.trim().replace(/^['"]+|['"]+$/g, '').trim();
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const strippedPath = parsed.pathname
+      .replace(/\/+(rest|auth|storage|realtime|graphql|functions)\/v\d+.*$/i, '')
+      .replace(/\/+$/, '');
+    return `${parsed.origin}${strippedPath}`;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function sanitizeSupabaseKey(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^['"]+|['"]+$/g, '').trim();
 }
 
 function isValidEmail(value: unknown): value is string {
@@ -92,13 +101,15 @@ export function resolveRuntimeConfig(
   const candidate = externalJson as Record<string, unknown>;
 
   // 1. Supabase self-hosted mode (preferred plug-and-play kit)
-  if (isValidSupabaseUrl(candidate.supabaseUrl) && isNonEmptyRealValue(candidate.supabaseAnonKey)) {
+  const normalizedSupabaseUrl = normalizeSupabaseBaseUrl(candidate.supabaseUrl);
+  const cleanedSupabaseKey = sanitizeSupabaseKey(candidate.supabaseAnonKey);
+  if (normalizedSupabaseUrl && isNonEmptyRealValue(cleanedSupabaseKey)) {
     return {
       mode: 'supabase',
       firebaseConfig: fallbackFirebaseConfig,
       supabaseConfig: {
-        supabaseUrl: candidate.supabaseUrl.trim().replace(/\/+$/, ''),
-        supabaseAnonKey: candidate.supabaseAnonKey.trim(),
+        supabaseUrl: normalizedSupabaseUrl,
+        supabaseAnonKey: cleanedSupabaseKey,
       },
       source: 'supabase-external',
       rootAdminEmail: fallbackRootAdminEmail,

@@ -67,3 +67,31 @@ test('buildSelfHostFirestoreRules replaces default root admin email cleanly', ()
   assert.ok(updated.includes("'ketua.forki@gmail.com'"));
   assert.ok(!updated.includes('leptop.b480@gmail.com'));
 });
+
+test('strips accidental /rest/v1 or API paths and quotes from Supabase config.json values', () => {
+  const res = resolveRuntimeConfig(
+    {
+      supabaseUrl: '  https://abcdef123456.supabase.co/rest/v1/rpc/something  ',
+      supabaseAnonKey: '  "sb_publishable_real_public_key_999"  ',
+    },
+    BUNDLED,
+    'root@example.com'
+  );
+  assert.equal(res.mode, 'supabase');
+  assert.equal(res.supabaseConfig?.supabaseUrl, 'https://abcdef123456.supabase.co');
+  assert.equal(res.supabaseConfig?.supabaseAnonKey, 'sb_publishable_real_public_key_999');
+});
+
+test('buildSupabaseRpcHeaders omits Bearer header for sb_publishable_ keys and includes it for JWT anon keys', async () => {
+  const { buildSupabaseRpcHeaders } = await import('./supabaseClient.ts');
+  const pubHeaders = buildSupabaseRpcHeaders('sb_publishable_abc123');
+  assert.equal(pubHeaders.apikey, 'sb_publishable_abc123');
+  assert.equal('Authorization' in pubHeaders, false);
+
+  const jwtKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.sig123';
+  const jwtHeaders = buildSupabaseRpcHeaders(jwtKey);
+  assert.equal(jwtHeaders.apikey, jwtKey);
+  assert.equal(jwtHeaders.Authorization, `Bearer ${jwtKey}`);
+
+  assert.throws(() => buildSupabaseRpcHeaders('sb_secret_forbidden'), /Secret Key/i);
+});
