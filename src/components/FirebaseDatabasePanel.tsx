@@ -304,10 +304,17 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
         setImportProgress({ done, total });
       });
       const targetName = supabaseActive ? 'Supabase' : 'Firebase';
+      const extras: string[] = [];
+      if (res.skipped > 0) extras.push(`${res.skipped} dilewati`);
+      if (res.photosSkipped > 0) extras.push(`${res.photosSkipped} foto dilewati karena terlalu besar`);
+      if (res.failed > 0) extras.push(`${res.failed} gagal dikirim`);
       const msg = `Berhasil mengimpor ${res.imported.toLocaleString('id-ID')} anggota${
         res.photosImported > 0 ? ` dan ${res.photosImported} foto` : ''
-      } ke ${targetName}${res.skipped > 0 ? ` (${res.skipped} dilewati)` : ''}.`;
+      } ke ${targetName}${extras.length > 0 ? ` (${extras.join(', ')})` : ''}.`;
       setSuccessMsg(msg);
+      if (res.failed > 0 && res.firstError) {
+        setErrorMsg(`Sebagian baris gagal diimpor: ${res.firstError}`);
+      }
       onStatusMessage(msg);
       setParsedBackup(null);
       setBackupFileName('');
@@ -585,7 +592,32 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
                   {parsedBackup.validMembers.length.toLocaleString('id-ID')} anggota valid ·{' '}
                   {parsedBackup.withPhotosCount} foto
                   {parsedBackup.skippedCount > 0 ? ` · ${parsedBackup.skippedCount} dilewati` : ''}
+                  {typeof parsedBackup.totalRawRows === 'number' &&
+                  parsedBackup.totalRawRows > parsedBackup.validMembers.length
+                    ? ` (dari ${parsedBackup.totalRawRows.toLocaleString('id-ID')} baris)`
+                    : ''}
                 </p>
+                {parsedBackup.skippedReasons &&
+                  (parsedBackup.skippedReasons.duplicateId > 0 ||
+                    parsedBackup.skippedReasons.invalidOrMissing > 0 ||
+                    parsedBackup.skippedReasons.oversizedPhotoDropped > 0) && (
+                    <p className="mt-1 text-[11px] text-amber-800">
+                      Catatan:{' '}
+                      {[
+                        parsedBackup.skippedReasons.duplicateId > 0
+                          ? `${parsedBackup.skippedReasons.duplicateId} duplikat No. Regestrasi`
+                          : '',
+                        parsedBackup.skippedReasons.invalidOrMissing > 0
+                          ? `${parsedBackup.skippedReasons.invalidOrMissing} tanpa ID/nama atau format salah`
+                          : '',
+                        parsedBackup.skippedReasons.oversizedPhotoDropped > 0
+                          ? `${parsedBackup.skippedReasons.oversizedPhotoDropped} foto melebihi 440 KB dilepas agar data anggota tetap masuk`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
                 {parsedBackup.sourceDatabaseId && (
                   <p className="mt-0.5 truncate font-mono text-[11px] text-emerald-800">
                     Sumber: {parsedBackup.sourceDatabaseId}
