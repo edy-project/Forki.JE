@@ -114,7 +114,7 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
     setAdminSuccess(null);
 
     if (!adminUsername.trim()) {
-      setAdminError('Masukkan ID Admin atau email.');
+      setAdminError('Masukkan ID Admin (username).');
       return;
     }
     if (!adminDisplayName.trim()) {
@@ -322,11 +322,25 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-slate-900">Tambah Akun Admin Baru</h3>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Tambah Akun Admin Baru (Tanpa Email)
+              </h3>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Ketik ID singkat (contoh: <span className="font-mono">admin2</span> → otomatis menjadi{' '}
-              <span className="font-mono">admin2@sertifikat.in</span>) atau email lengkap.
+              {isSupabaseMode() ? (
+                <>
+                  Cukup isi <strong>ID Admin / username</strong> singkat (contoh:{' '}
+                  <span className="font-mono">admin2</span> atau{' '}
+                  <span className="font-mono">budi</span>) tanpa perlu email. Admin baru langsung
+                  bisa masuk lewat tab <strong>Admin</strong>.
+                </>
+              ) : (
+                <>
+                  Cukup ketik ID singkat tanpa email (contoh:{' '}
+                  <span className="font-mono">admin2</span>) — atau email lengkap bila perlu.
+                  Login tetap memakai ID tersebut di tab <strong>Admin</strong>.
+                </>
+              )}
             </p>
           </div>
 
@@ -342,14 +356,14 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
                   htmlFor="new-admin-username"
                   className="block text-xs font-semibold text-slate-700"
                 >
-                  ID Admin atau Email
+                  {isSupabaseMode() ? 'ID Admin / Username' : 'ID Admin (tanpa email wajib)'}
                 </label>
                 <input
                   id="new-admin-username"
                   type="text"
                   value={adminUsername}
                   onChange={(e) => setAdminUsername(e.target.value)}
-                  placeholder="Contoh: admin2 atau nama@email.com"
+                  placeholder="Contoh: admin2 atau budi"
                   autoComplete="off"
                   required
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#7D0606] focus:outline-none focus:ring-2 focus:ring-[#7D0606]/15"
@@ -461,7 +475,9 @@ export const AdminAccountsPanel: React.FC<AdminAccountsPanelProps> = ({
               <thead className="bg-slate-50 text-slate-500">
                 <tr className="border-b border-slate-200">
                   <th className="px-3 py-2 font-semibold">Nama</th>
-                  <th className="px-3 py-2 font-semibold">Email / ID Login</th>
+                  <th className="px-3 py-2 font-semibold">
+                    {isSupabaseMode() ? 'ID Admin / Username' : 'ID Login / Email'}
+                  </th>
                   <th className="px-3 py-2 font-semibold">Status</th>
                   <th className="px-3 py-2 text-right font-semibold">Aksi</th>
                 </tr>

@@ -1,4 +1,4 @@
-import type { RuntimeSupabaseConfig } from './runtimeConfig';
+import { normalizeSupabaseBaseUrl, type RuntimeSupabaseConfig } from './runtimeConfig';
 
 export interface SupabaseAdminSessionUser {
   uid: string;
@@ -22,8 +22,38 @@ function notifyListeners(): void {
   }
 }
 
+export function isJwtApiKey(apiKey: string): boolean {
+  const clean = apiKey.trim();
+  return clean.startsWith('eyJ') && clean.split('.').length === 3;
+}
+
+/**
+ * Builds headers compatible with both modern Supabase `sb_publishable_*` keys
+ * (must be sent via `apikey` only, NOT `Authorization: Bearer`) and legacy JWT `anon` keys.
+ */
+export function buildSupabaseRpcHeaders(apiKey: string): Record<string, string> {
+  const cleanKey = apiKey.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (cleanKey.startsWith('sb_secret_') || cleanKey.startsWith('service_role')) {
+    throw new Error(
+      'Jangan gunakan Secret Key di config.json browser. Gunakan Publishable Key (sb_publishable_...) atau anon public key dari Supabase.'
+    );
+  }
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: cleanKey,
+  };
+  if (isJwtApiKey(cleanKey)) {
+    headers.Authorization = `Bearer ${cleanKey}`;
+  }
+  return headers;
+}
+
 export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
-  activeConfig = config;
+  const baseUrl = normalizeSupabaseBaseUrl(config.supabaseUrl) || config.supabaseUrl.trim().replace(/\/+$/, '');
+  activeConfig = {
+    supabaseUrl: baseUrl,
+    supabaseAnonKey: config.supabaseAnonKey.trim().replace(/^['"]+|['"]+$/g, '').trim(),
+  };
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -57,24 +87,53 @@ export async function callSupabaseRpc<T>(
   if (!activeConfig) {
     throw new Error('Konfigurasi Supabase belum aktif.');
   }
-  const url = `${activeConfig.supabaseUrl}/rest/v1/rpc/${encodeURIComponent(functionName)}`;
+  const baseUrl = normalizeSupabaseBaseUrl(activeConfig.supabaseUrl);
+  if (!baseUrl) {
+    throw new Error(
+      'Nilai supabaseUrl di config.json tidak valid. Gunakan format https://<id-project>.supabase.co tanpa /rest/v1.'
+    );
+  }
+  const url = `${baseUrl}/rest/v1/rpc/${encodeURIComponent(functionName)}`;
   const response = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: activeConfig.supabaseAnonKey,
-      Authorization: `Bearer ${activeConfig.supabaseAnonKey}`,
-    },
+    headers: buildSupabaseRpcHeaders(activeConfig.supabaseAnonKey),
     body: JSON.stringify(params),
   });
 
   if (!response.ok) {
     let message = `Permintaan Supabase gagal (${response.status}).`;
+    let code = '';
     try {
-      const payload = (await response.json()) as { message?: string; error?: string; hint?: string };
+      const payload = (await response.json()) as {
+        message?: string;
+        error?: string;
+        hint?: string;
+        code?: string;
+      };
       message = payload.message || payload.error || message;
+      code = String(payload.code || '');
     } catch {
       // ignore parse failure
+    }
+    const lower = message.toLowerCase();
+    if (
+      code === 'PGRST125' ||
+      lower.includes('invalid path specified') ||
+      lower.includes('requested path is invalid')
+    ) {
+      throw new Error(
+        'Alamat supabaseUrl di config.json salah path. Isi hanya Project URL (contoh: https://xxxxx.supabase.co) tanpa tambahan /rest/v1 atau path lain.'
+      );
+    }
+    if (
+      response.status === 401 ||
+      lower.includes('invalid api key') ||
+      lower.includes('invalid jwt') ||
+      lower.includes('no api key')
+    ) {
+      throw new Error(
+        'API Key Supabase di config.json tidak valid atau tidak cocok. Salin ulang Publishable Key (sb_publishable_...) atau anon key dari Supabase → Project Settings → API Keys.'
+      );
     }
     throw new Error(message);
   }

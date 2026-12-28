@@ -164,7 +164,7 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
   useEffect(() => {
     let active = true;
     void QRCode.toDataURL(previewTargetUrl, {
-      width: 240,
+      width: 640,
       margin: 2,
       color: { dark: '#1E3A5F', light: '#FFFFFF' },
     })
@@ -599,6 +599,16 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
                 <p className="mt-0.5 font-mono text-[10px] text-slate-500 truncate max-w-full">
                   {qrCodeDraft.trim()}
                 </p>
+              )}
+              {qrPreviewUrl && (
+                <a
+                  href={qrPreviewUrl}
+                  download={`Barcode_ForkiJE_${(qrCodeDraft.trim() || event.eventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                  className="mt-2.5 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E3A5F] px-3 text-[11px] font-semibold text-white hover:bg-[#162C49]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Unduh PNG
+                </a>
               )}
             </div>
           </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertCircle,
+  Download,
   Eye,
   EyeOff,
   Loader2,
@@ -168,15 +169,27 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
                   </p>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setQrFullscreen(true)}
-                  disabled={!qrDataUrl}
-                  className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                >
-                  <Maximize2 className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
-                  Layar Penuh
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQrFullscreen(true)}
+                    disabled={!qrDataUrl}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <Maximize2 className="h-4 w-4 text-[#1E3A5F]" aria-hidden="true" />
+                    Layar Penuh
+                  </button>
+                  {qrDataUrl && (
+                    <a
+                      href={qrDataUrl}
+                      download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-4 text-xs font-semibold text-white hover:bg-[#162C49]"
+                    >
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      Unduh Barcode
+                    </a>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
@@ -319,6 +332,14 @@ export const AuthLanding: React.FC<AuthLandingProps> = ({
               {cleanQrCode}
             </p>
           )}
+          <a
+            href={qrDataUrl}
+            download={`Barcode_ForkiJE_${(cleanQrCode || cleanEventId || 'utama').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+            className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#1E3A5F] px-5 text-xs font-semibold text-white hover:bg-[#162C49]"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Unduh Barcode (PNG)
+          </a>
         </div>
       )}
     </div>
