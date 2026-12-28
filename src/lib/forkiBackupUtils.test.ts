@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildForkiBackupPayload,
+  chunkItemsByPayloadBudget,
   parseForkiBackupJson,
   parseForkiSqlInsertDump,
 } from './forkiBackupUtils';
@@ -169,4 +170,71 @@ test('parseForkiSqlInsertDump rejects schema-only SQL without member INSERT rows
   const res = parseForkiSqlInsertDump('CREATE TABLE public.forki_members (id TEXT PRIMARY KEY);');
   assert.equal(res.ok, false);
   assert.match(res.error || '', /SQL Editor/i);
+});
+
+test('parseForkiSqlInsertDump parses pg_dump COPY FROM stdin blocks for members and photos', () => {
+  const dump = [
+    'COPY public.forki_members (member_key, no_urut, member_id, name, name_lower, ttl, address, perguruan, valid_until, status, has_photo, photo_url, created_by) FROM stdin;',
+    'A_2026120010\t10\tA.2026120010\tBIMA SAKTI\tbima sakti\tJEPARA, 1 MEI 2012\tBANGSRI\tINKAI\t30 DESEMBER 2028\taktif\tt\t\tadmin',
+    'A_2026120011\t11\tA.2026120011\tCITRA LESTARI\tcitra lestari\tJEPARA, 2 MEI 2012\tMLONGGO\tINKANAS\t30 DESEMBER 2028\taktif\tf\t\\N\tadmin',
+    '\\.',
+    'COPY public.forki_member_photos (member_key, photo_data_url) FROM stdin;',
+    'A_2026120010\tdata:image/jpeg;base64,/9j/4AAQ=',
+    '\\.',
+  ].join('\n');
+
+  const parsed = parseForkiSqlInsertDump(dump);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.validMembers.length, 2);
+  assert.equal(parsed.withPhotosCount, 1);
+  assert.equal(parsed.validMembers[0].name, 'BIMA SAKTI');
+  assert.equal(parsed.validMembers[0].photoDataUrl, 'data:image/jpeg;base64,/9j/4AAQ=');
+  assert.equal(parsed.validMembers[1].photoUrl, '');
+});
+
+test('parseForkiSqlInsertDump supports dollar-quoted strings and column-less INSERT statements', () => {
+  const sql = `
+    INSERT INTO public.forki_members VALUES
+      ('A_2026120020', 20, 'A.2026120020', $$EKO PRASETYO$$, 'eko prasetio', 'JEPARA, 5 JUNI 2010', 'TAHUNAN', 'BKC', '30 DESEMBER 2028', 'aktif', true, '', 'admin');
+    INSERT INTO public.forki_member_photos VALUES
+      ('A_2026120020', $$data:image/png;base64,iVBORw0KGgo=$$, 'admin');
+  `;
+  const parsed = parseForkiSqlInsertDump(sql);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.validMembers.length, 1);
+  assert.equal(parsed.withPhotosCount, 1);
+  assert.equal(parsed.validMembers[0].photoDataUrl, 'data:image/png;base64,iVBORw0KGgo=');
+});
+
+test('parseForkiBackupJson supports alternate wrapper keys, separated photos, and reports skip reasons', () => {
+  const raw = JSON.stringify({
+    forki_members: [
+      { no_urut: 1, member_id: 'A.2026120030', name: 'FARHAN HAKIM', perguruan: 'INKAI' },
+      { no_urut: 2, member_id: 'A.2026120030', name: 'FARHAN DUPLIKAT', perguruan: 'INKAI' },
+      { no_urut: 3, member_id: '', name: 'TANPA ID' },
+    ],
+    forki_member_photos: [
+      { member_key: 'A_2026120030', photo_data_url: 'data:image/jpeg;base64,/9j/OK==' },
+    ],
+  });
+  const parsed = parseForkiBackupJson(raw);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.totalRawRows, 3);
+  assert.equal(parsed.validMembers.length, 1);
+  assert.equal(parsed.withPhotosCount, 1);
+  assert.equal(parsed.skippedCount, 2);
+  assert.equal(parsed.skippedReasons?.duplicateId, 1);
+  assert.equal(parsed.skippedReasons?.invalidOrMissing, 1);
+});
+
+test('chunkItemsByPayloadBudget isolates large-photo records into single-item chunks', () => {
+  const items = [
+    { id: 1, photo: 'x'.repeat(20_000) },
+    { id: 2, photo: 'y'.repeat(1_000) },
+    { id: 3, photo: 'z'.repeat(1_000) },
+  ];
+  const chunks = chunkItemsByPayloadBudget(items, { maxItems: 25, maxChars: 15_000 });
+  assert.equal(chunks.length, 2);
+  assert.deepEqual(chunks[0].map((i) => i.id), [1]);
+  assert.deepEqual(chunks[1].map((i) => i.id), [2, 3]);
 });

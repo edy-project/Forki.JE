@@ -28,12 +28,14 @@ import {
   computeSequentialNoUrutUpdates,
   DEFAULT_FORKI_VALID_UNTIL,
   FORKI_EXPORT_HEADERS,
+  FORKI_MAX_PHOTO_CHARS,
   normalizeForkiMemberKey,
   normalizeForkiPhotoUrl,
   normalizeNoUrut,
   SAMPLE_FORKI_MEMBERS,
   validateForkiMemberInput,
 } from './forkiMemberUtils';
+import { chunkItemsByPayloadBudget, FORKI_IMPORT_MAX_PHOTO_CHARS } from './forkiBackupUtils';
 import { buildForkiMembersXlsxBytes } from './xlsxExporter';
 
 export const FORKI_MEMBERS_COLLECTION = 'forkiMembers';
@@ -375,7 +377,7 @@ export async function importForkiMembersBatch(
 ): Promise<{ imported: number; skipped: number }> {
   let imported = 0;
   let skipped = 0;
-  const validRows = [];
+  const validRows: Array<NonNullable<ReturnType<typeof validateForkiMemberInput>['data']>> = [];
 
   for (let idx = 0; idx < rows.length; idx += 1) {
     const row = rows[idx];
@@ -392,16 +394,32 @@ export async function importForkiMembersBatch(
 
   if (isSupabaseMode()) {
     const token = requireSupabaseAdminToken();
-    const chunkSize = 100;
-    for (let i = 0; i < validRows.length; i += chunkSize) {
-      const chunk = validRows.slice(i, i + chunkSize);
-      const res = await callSupabaseRpc<{ imported: number; skipped: number }>(
-        'forki_members_import_batch',
-        { p_token: token, p_items: chunk }
-      );
-      imported += res?.imported ?? 0;
-      skipped += res?.skipped ?? 0;
-      onProgress?.(Math.min(i + chunk.length, validRows.length), validRows.length);
+    const chunks = chunkItemsByPayloadBudget(validRows, { maxItems: 50, maxChars: 240_000 });
+    let processed = 0;
+    const sendBatch = async (batchItems: typeof validRows): Promise<void> => {
+      try {
+        const res = await callSupabaseRpc<{ imported: number; skipped: number }>(
+          'forki_members_import_batch',
+          { p_token: token, p_items: batchItems }
+        );
+        imported += res?.imported ?? 0;
+        skipped += res?.skipped ?? 0;
+        processed += batchItems.length;
+        onProgress?.(Math.min(processed, validRows.length), validRows.length);
+      } catch (err) {
+        if (batchItems.length <= 1) {
+          skipped += 1;
+          processed += 1;
+          onProgress?.(Math.min(processed, validRows.length), validRows.length);
+          return;
+        }
+        const mid = Math.ceil(batchItems.length / 2);
+        await sendBatch(batchItems.slice(0, mid));
+        await sendBatch(batchItems.slice(mid));
+      }
+    };
+    for (const chunk of chunks) {
+      await sendBatch(chunk);
     }
     return { imported, skipped };
   }
@@ -690,54 +708,127 @@ export async function exportForkiDatabaseMembers(options?: {
 export async function importForkiBackupMembers(
   items: ForkiMemberInput[],
   onProgress?: (done: number, total: number) => void
-): Promise<{ imported: number; photosImported: number; skipped: number }> {
+): Promise<{
+  imported: number;
+  photosImported: number;
+  skipped: number;
+  photosSkipped: number;
+  failed: number;
+  firstError?: string;
+}> {
+  const supabaseActive = isSupabaseMode();
+  const maxPhotoChars = supabaseActive ? FORKI_IMPORT_MAX_PHOTO_CHARS : FORKI_MAX_PHOTO_CHARS;
   const validItems: Array<{
     validated: NonNullable<ReturnType<typeof validateForkiMemberInput>['data']>;
     photoDataUrl: string | null;
   }> = [];
   let skipped = 0;
+  let photosSkipped = 0;
 
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const res = validateForkiMemberInput({
       ...item,
       noUrut: item.noUrut && item.noUrut > 0 ? item.noUrut : i + 1,
+      photoDataUrl: null, // check photo separately so oversized photo never drops the member row
     });
     if (!res.ok || !res.data) {
       skipped += 1;
       continue;
     }
-    const safePhoto =
-      typeof item.photoDataUrl === 'string' && item.photoDataUrl.startsWith('data:image/')
-        ? item.photoDataUrl
-        : null;
+    let safePhoto: string | null = null;
+    if (typeof item.photoDataUrl === 'string' && item.photoDataUrl.startsWith('data:image/')) {
+      if (item.photoDataUrl.length <= maxPhotoChars) {
+        safePhoto = item.photoDataUrl;
+      } else {
+        photosSkipped += 1;
+      }
+    }
     validItems.push({ validated: res.data, photoDataUrl: safePhoto });
   }
 
-  if (isSupabaseMode()) {
+  if (supabaseActive) {
     const token = requireSupabaseAdminToken();
     let imported = 0;
     let photosImported = 0;
-    const chunkSize = 25;
-    for (let i = 0; i < validItems.length; i += chunkSize) {
-      const chunk = validItems.slice(i, i + chunkSize).map((e) => ({
-        ...e.validated,
-        photoDataUrl: e.photoDataUrl,
-      }));
-      const res = await callSupabaseRpc<{
-        imported: number;
-        photosImported: number;
-        skipped: number;
-      }>('forki_members_import_batch', {
-        p_token: token,
-        p_items: chunk,
-      });
-      imported += res?.imported ?? 0;
-      photosImported += res?.photosImported ?? 0;
-      skipped += res?.skipped ?? 0;
-      onProgress?.(Math.min(i + chunk.length, validItems.length), validItems.length);
+    let failed = 0;
+    let processed = 0;
+    let firstError: string | undefined;
+
+    const payloadRows = validItems.map((e) => ({
+      ...e.validated,
+      photoDataUrl: e.photoDataUrl,
+    }));
+
+    // Keep each HTTP RPC payload <= ~280 KB (single large-photo member goes alone)
+    const chunks = chunkItemsByPayloadBudget(payloadRows, { maxItems: 25, maxChars: 280_000 });
+
+    const sendSupabaseChunk = async (chunk: typeof payloadRows): Promise<void> => {
+      try {
+        const res = await callSupabaseRpc<{
+          imported: number;
+          photosImported: number;
+          skipped: number;
+        }>('forki_members_import_batch', {
+          p_token: token,
+          p_items: chunk,
+        });
+        imported += res?.imported ?? 0;
+        photosImported += res?.photosImported ?? 0;
+        skipped += res?.skipped ?? 0;
+        processed += chunk.length;
+        onProgress?.(Math.min(processed, payloadRows.length), payloadRows.length);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal mengirim batch ke Supabase.';
+        const lower = msg.toLowerCase();
+        // If session itself is invalid, stop immediately so user can log back in.
+        if (lower.includes('sesi admin') || lower.includes('api key') || lower.includes('tidak valid')) {
+          throw err;
+        }
+        if (chunk.length > 1) {
+          const mid = Math.ceil(chunk.length / 2);
+          await sendSupabaseChunk(chunk.slice(0, mid));
+          await sendSupabaseChunk(chunk.slice(mid));
+          return;
+        }
+        // Single-item failure: if it had a photo, retry without photo so the member row still enters.
+        const single = chunk[0];
+        if (single.photoDataUrl) {
+          try {
+            const retryRes = await callSupabaseRpc<{
+              imported: number;
+              photosImported: number;
+              skipped: number;
+            }>('forki_members_import_batch', {
+              p_token: token,
+              p_items: [{ ...single, photoDataUrl: null }],
+            });
+            imported += retryRes?.imported ?? 0;
+            photosImported += retryRes?.photosImported ?? 0;
+            skipped += retryRes?.skipped ?? 0;
+            photosSkipped += 1;
+            processed += 1;
+            if (!firstError) firstError = `Sebagian foto gagal masuk: ${msg}`;
+            onProgress?.(Math.min(processed, payloadRows.length), payloadRows.length);
+            return;
+          } catch (retryErr) {
+            if (!firstError) {
+              firstError = retryErr instanceof Error ? retryErr.message : msg;
+            }
+          }
+        } else if (!firstError) {
+          firstError = msg;
+        }
+        failed += 1;
+        processed += 1;
+        onProgress?.(Math.min(processed, payloadRows.length), payloadRows.length);
+      }
+    };
+
+    for (const chunk of chunks) {
+      await sendSupabaseChunk(chunk);
     }
-    return { imported, photosImported, skipped };
+    return { imported, photosImported, skipped, photosSkipped, failed, firstError };
   }
 
   const uid = auth.currentUser?.uid;
@@ -814,5 +905,5 @@ export async function importForkiBackupMembers(
     }
   }
 
-  return { imported, photosImported, skipped };
+  return { imported, photosImported, skipped, photosSkipped, failed: 0 };
 }
