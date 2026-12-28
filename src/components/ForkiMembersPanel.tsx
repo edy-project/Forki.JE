@@ -16,6 +16,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -55,10 +56,11 @@ import {
   memberHasAnyPhoto,
   normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
-import { compressImageToDataUrl } from '../lib/imageCompress';
+import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { parseSpreadsheetFile } from '../lib/spreadsheetParser';
 import { triggerXlsxDownload } from '../lib/xlsxExporter';
 import { ForkiMemberCard } from './ForkiMemberCard';
+import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
 
 interface ForkiMembersPanelProps {
@@ -114,6 +116,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
   const [editingMember, setEditingMember] = useState<ForkiMember | null>(null);
   const [form, setForm] = useState<ForkiMemberInput>(EMPTY_FORM);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [rawUploadedPhotoUrl, setRawUploadedPhotoUrl] = useState<string | null>(null);
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -263,6 +267,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     }, 0);
     setForm({ ...EMPTY_FORM, noUrut: maxNoUrut > 0 ? maxNoUrut + 1 : totalCount + 1 });
     setPhotoPreview(null);
+    setRawUploadedPhotoUrl(null);
+    setCropSourceUrl(null);
     setFormError(null);
     setFormOpen(true);
   };
@@ -283,6 +289,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
       removePhoto: false,
     });
     setPhotoPreview(null);
+    setRawUploadedPhotoUrl(null);
+    setCropSourceUrl(null);
     setFormError(null);
     setFormOpen(true);
 
@@ -298,12 +306,8 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
     if (!file) return;
     setFormError(null);
     try {
-      const compressed = await compressImageToDataUrl(file, {
-        maxWidth: 640,
-        maxChars: FORKI_MAX_PHOTO_CHARS - 20_000,
-      });
-      setPhotoPreview(compressed);
-      setForm((prev) => ({ ...prev, photoDataUrl: compressed, removePhoto: false }));
+      const oriented = await loadOrientedPhotoDataUrl(file);
+      setCropSourceUrl(oriented);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Gagal memproses foto.');
     }
@@ -1161,7 +1165,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                         src={photoPreview || normalizeForkiPhotoUrl(form.photoUrl)}
                         alt="Foto atlet"
                         referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover object-[50%_22%]"
                       />
                     ) : (
                       <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
@@ -1184,11 +1188,22 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                         <Upload className="h-3.5 w-3.5" />
                         Unggah Foto
                       </button>
+                      {photoPreview && (
+                        <button
+                          type="button"
+                          onClick={() => setCropSourceUrl(rawUploadedPhotoUrl || photoPreview)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5 text-[#7D0606]" aria-hidden="true" />
+                          Atur Foto
+                        </button>
+                      )}
                       {(photoPreview || form.photoUrl) && (
                         <button
                           type="button"
                           onClick={() => {
                             setPhotoPreview(null);
+                            setRawUploadedPhotoUrl(null);
                             setForm((prev) => ({
                               ...prev,
                               photoUrl: '',
@@ -1203,7 +1218,7 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Upload otomatis dikompres, atau tempel Link Foto di bawah.
+                      Unggah foto untuk mengatur posisi, zoom &amp; rotasi pas di bingkai kartu (4:5), atau tempel Link Foto.
                     </p>
                   </div>
                 </div>
@@ -1505,6 +1520,22 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
             .join(' · ') || 'Semua Anggota'}
           onClose={() => setRecapOpen(false)}
           onStatusMessage={onStatusMessage}
+        />
+      )}
+
+      {/* Interactive Photo Crop & Frame Modal */}
+      {cropSourceUrl && (
+        <ForkiPhotoCropModal
+          sourceDataUrl={cropSourceUrl}
+          maxChars={FORKI_MAX_PHOTO_CHARS - 20_000}
+          targetWidth={520}
+          onCancel={() => setCropSourceUrl(null)}
+          onConfirm={(cropped) => {
+            setRawUploadedPhotoUrl(cropSourceUrl);
+            setPhotoPreview(cropped);
+            setForm((prev) => ({ ...prev, photoDataUrl: cropped, removePhoto: false }));
+            setCropSourceUrl(null);
+          }}
         />
       )}
     </div>

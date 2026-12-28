@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, Loader2, UserRound } from 'lucide-react';
 import type { ForkiMember } from '../types';
 import { normalizeForkiPhotoUrl } from '../lib/forkiMemberUtils';
+import { computeAutoCropRect, FORKI_PHOTO_FOCUS_Y } from '../lib/imageCompress';
 
 export const FORKI_CARD_TEMPLATE_URL = '/assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg';
 export const FORKI_CARD_WIDTH = 1600;
@@ -23,6 +24,16 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function ellipsizeToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const suffix = '…';
+  let trimmed = text.trimEnd();
+  while (trimmed.length > 1 && ctx.measureText(trimmed + suffix).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1).trimEnd();
+  }
+  return trimmed + suffix;
+}
+
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -35,28 +46,35 @@ function wrapCanvasText(
   const lines: string[] = [];
   let current = '';
 
-  for (const word of words) {
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
     const candidate = current ? `${current} ${word}` : word;
     if (ctx.measureText(candidate).width <= maxWidth) {
       current = candidate;
       continue;
     }
+
     if (current) {
       lines.push(current);
       if (lines.length === maxLines - 1) {
-        current = word;
-      } else {
-        current = word;
+        const rest = words.slice(i).join(' ');
+        lines.push(ellipsizeToWidth(ctx, rest, maxWidth));
+        return lines;
       }
+      current = word;
     } else {
-      lines.push(word);
+      if (lines.length === maxLines - 1) {
+        const rest = words.slice(i).join(' ');
+        lines.push(ellipsizeToWidth(ctx, rest, maxWidth));
+        return lines;
+      }
+      lines.push(ellipsizeToWidth(ctx, word, maxWidth));
       current = '';
     }
-    if (lines.length >= maxLines) break;
   }
 
   if (current && lines.length < maxLines) {
-    lines.push(current);
+    lines.push(ellipsizeToWidth(ctx, current, maxWidth));
   }
 
   return lines.slice(0, maxLines);
@@ -151,15 +169,24 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
   if (photoSrc) {
     try {
       const photoImg = await loadImage(photoSrc);
-      const scale = Math.max(innerW / photoImg.width, innerH / photoImg.height);
-      const dw = photoImg.width * scale;
-      const dh = photoImg.height * scale;
+      const crop = computeAutoCropRect(
+        photoImg.width,
+        photoImg.height,
+        innerW / innerH,
+        FORKI_PHOTO_FOCUS_Y
+      );
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(
         photoImg,
-        innerX + (innerW - dw) / 2,
-        innerY + (innerH - dh) / 2,
-        dw,
-        dh
+        crop.sx,
+        crop.sy,
+        crop.sw,
+        crop.sh,
+        innerX,
+        innerY,
+        innerW,
+        innerH
       );
     } catch {
       ctx.fillStyle = '#E2E8F0';
@@ -205,7 +232,7 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
   const labelX = 502;
   const colonX = 768;
   const valueX = 796;
-  const maxValueW = 1495 - valueX;
+  const maxValueW = 1510 - valueX;
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -217,7 +244,23 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
     ctx.fillText(label, labelX, cy);
     ctx.fillText(':', colonX, cy);
 
-    // Prefer single line shrinking down to 28px; wrap to 2 lines if still long (e.g. long address)
+    if (label === 'ALAMAT') {
+      // Keep ALAMAT font size fixed (35px, matching all other fields); wrap long addresses to 2 lines
+      ctx.font = '700 35px "Plus Jakarta Sans", Arial, sans-serif';
+      if (ctx.measureText(value).width <= maxValueW) {
+        ctx.fillText(value, valueX, cy);
+      } else {
+        const lines = wrapCanvasText(ctx, value, maxValueW, 2);
+        const lineStep = 37;
+        const startY = cy - ((lines.length - 1) * lineStep) / 2;
+        lines.forEach((line, lineIdx) => {
+          ctx.fillText(line, valueX, startY + lineIdx * lineStep);
+        });
+      }
+      return;
+    }
+
+    // Prefer single line shrinking down to 28px; wrap to 2 lines if still long
     let fontSize = 35;
     ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", Arial, sans-serif`;
     while (fontSize > 27 && ctx.measureText(value).width > maxValueW) {
@@ -338,14 +381,25 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               </span>
               <span
                 className={`font-bold ${row.mono ? 'font-mono tracking-wider' : ''}`}
-                style={{
-                  fontSize:
-                    row.value.length > 42
-                      ? '1.45cqw'
-                      : row.value.length > 30
-                        ? '1.72cqw'
-                        : '2.1cqw',
-                }}
+                style={
+                  row.label === 'ALAMAT'
+                    ? {
+                        fontSize: '2.1cqw',
+                        lineHeight: 1.06,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }
+                    : {
+                        fontSize:
+                          row.value.length > 42
+                            ? '1.45cqw'
+                            : row.value.length > 30
+                              ? '1.72cqw'
+                              : '2.1cqw',
+                      }
+                }
               >
                 {row.value}
               </span>
@@ -375,7 +429,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
                 alt={`Foto ${member.name}`}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
-                className="h-full w-full object-cover"
+                className="h-full w-full object-cover object-[50%_22%]"
               />
             ) : (
               <div className="flex flex-col items-center justify-center gap-[0.6cqw] text-slate-400">

@@ -6,6 +6,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   UserRound,
@@ -25,8 +26,9 @@ import {
   normalizeForkiMemberKey,
   normalizeForkiPhotoUrl,
 } from '../lib/forkiMemberUtils';
-import { compressImageToDataUrl } from '../lib/imageCompress';
+import { loadOrientedPhotoDataUrl } from '../lib/imageCompress';
 import { FORKI_CARD_TEMPLATE_URL, ForkiMemberCard } from './ForkiMemberCard';
+import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 
 interface ForkiCardEditorProps {
   isAdmin: boolean;
@@ -51,6 +53,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
   const [lookupInput, setLookupInput] = useState('');
   const [loadingLookup, setLoadingLookup] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [rawUploadedPhotoUrl, setRawUploadedPhotoUrl] = useState<string | null>(null);
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -86,16 +90,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
     setSuccessMsg(null);
     setUploadingPhoto(true);
     try {
-      const compressed = await compressImageToDataUrl(file, {
-        maxWidth: 480,
-        maxChars: FORKI_MAX_PHOTO_CHARS,
-        preferPng: false,
-      });
-      setDraft((prev) => ({
-        ...prev,
-        photoDataUrl: compressed,
-        removePhoto: false,
-      }));
+      const oriented = await loadOrientedPhotoDataUrl(file);
+      setCropSourceUrl(oriented);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal memproses foto. Gunakan file JPG atau PNG.'
@@ -135,6 +131,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
         photoDataUrl: found.photoDataUrl || null,
         removePhoto: false,
       });
+      setRawUploadedPhotoUrl(null);
+      setCropSourceUrl(null);
       setSuccessMsg(`Data ${found.name} (${found.memberId}) berhasil dimuat.`);
     } catch {
       setErrorMsg('Gagal memuat data anggota dari database.');
@@ -170,6 +168,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
 
   const handleReset = () => {
     setDraft(DEFAULT_DRAFT);
+    setRawUploadedPhotoUrl(null);
+    setCropSourceUrl(null);
     setLookupInput('');
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -229,7 +229,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
                       src={draft.photoDataUrl || normalizeForkiPhotoUrl(draft.photoUrl)}
                       alt="Foto anggota"
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover object-[50%_22%]"
                     />
                   ) : (
                     <UserRound className="h-7 w-7 text-slate-400" aria-hidden="true" />
@@ -258,17 +258,28 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
                       )}
                       {draft.photoDataUrl ? 'Ganti Foto' : 'Upload Foto'}
                     </button>
+                    {draft.photoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setCropSourceUrl(rawUploadedPhotoUrl || draft.photoDataUrl || null)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-[#7D0606]" aria-hidden="true" />
+                        Atur Foto
+                      </button>
+                    )}
                     {(draft.photoDataUrl || draft.photoUrl) && (
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setRawUploadedPhotoUrl(null);
                           setDraft((prev) => ({
                             ...prev,
                             photoUrl: '',
                             photoDataUrl: null,
                             removePhoto: true,
-                          }))
-                        }
+                          }));
+                        }}
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
                       >
                         <Trash2 className="h-3.5 w-3.5 text-red-600" aria-hidden="true" />
@@ -277,7 +288,7 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Upload file otomatis dikompres (maks. 480px) atau tempel link foto di bawah.
+                    Klik Upload Foto untuk memilih lalu atur posisi &amp; zoom di bingkai 4:5, atau tempel link foto di bawah.
                   </p>
                 </div>
               </div>
@@ -565,6 +576,24 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
           </section>
         </div>
       </div>
+
+      {cropSourceUrl && (
+        <ForkiPhotoCropModal
+          sourceDataUrl={cropSourceUrl}
+          maxChars={FORKI_MAX_PHOTO_CHARS - 20_000}
+          targetWidth={480}
+          onCancel={() => setCropSourceUrl(null)}
+          onConfirm={(cropped) => {
+            setRawUploadedPhotoUrl(cropSourceUrl);
+            setDraft((prev) => ({
+              ...prev,
+              photoDataUrl: cropped,
+              removePhoto: false,
+            }));
+            setCropSourceUrl(null);
+          }}
+        />
+      )}
     </div>
   );
 };
