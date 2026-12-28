@@ -26,6 +26,7 @@ import {
 import {
   buildForkiBackupPayload,
   parseForkiBackupJson,
+  parseForkiSqlInsertDump,
   type ParsedForkiBackupResult,
 } from '../lib/forkiBackupUtils';
 import {
@@ -240,6 +241,17 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
         const parsed = parseForkiBackupJson(text);
         if (!parsed.ok) {
           setErrorMsg(parsed.error || 'File backup JSON tidak valid.');
+          return;
+        }
+        setParsedBackup(parsed);
+        return;
+      }
+
+      if (lower.endsWith('.sql')) {
+        const text = await file.text();
+        const parsed = parseForkiSqlInsertDump(text);
+        if (!parsed.ok) {
+          setErrorMsg(parsed.error || 'File backup SQL tidak valid.');
           return;
         }
         setParsedBackup(parsed);
@@ -556,13 +568,14 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
         <div className="flex flex-col justify-between gap-4 rounded-lg border border-slate-200 p-4">
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-slate-900">
-              2. Impor Database (JSON / CSV / Excel) ke {supabaseActive ? 'Supabase' : 'Firebase'}
+              2. Impor Database (JSON / SQL / CSV / Excel) ke {supabaseActive ? 'Supabase' : 'Firebase'}
             </h3>
             <p className="text-xs leading-relaxed text-slate-600">
-              Mendukung file backup <span className="font-mono">.json</span>, spreadsheet{' '}
-              <span className="font-mono">.xlsx</span> / <span className="font-mono">.xls</span>,
-              maupun <span className="font-mono">.csv</span> / <span className="font-mono">.tsv</span>{' '}
-              (otomatis divalidasi &amp; tanpa duplikat kode registrasi).
+              Mendukung file backup <span className="font-mono">.json</span>, backup data{' '}
+              <span className="font-mono">.sql</span> (<span className="font-mono">INSERT INTO forki_members</span>{' '}
+              &amp; foto), spreadsheet <span className="font-mono">.xlsx</span> /{' '}
+              <span className="font-mono">.xls</span>, maupun <span className="font-mono">.csv</span> /{' '}
+              <span className="font-mono">.tsv</span>.
             </p>
 
             {parsedBackup && (
@@ -606,7 +619,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,.xlsx,.xls,.csv,.tsv,application/json,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            accept=".json,.sql,.xlsx,.xls,.csv,.tsv"
             onChange={(e) => void handleSelectBackupFile(e)}
             className="hidden"
           />
@@ -619,7 +632,7 @@ export const FirebaseDatabasePanel: React.FC<FirebaseDatabasePanelProps> = ({
               className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
             >
               <Upload className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
-              {parsedBackup ? 'Ganti File Impor' : 'Pilih JSON / Excel / CSV'}
+              {parsedBackup ? 'Ganti File Impor' : 'Pilih JSON / SQL / Excel / CSV'}
             </button>
             {parsedBackup && (
               <button

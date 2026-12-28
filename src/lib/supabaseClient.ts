@@ -48,12 +48,90 @@ export function buildSupabaseRpcHeaders(apiKey: string): Record<string, string> 
   return headers;
 }
 
+const SESSION_STORAGE_KEY = 'forki_supabase_admin_session_v1';
+
+interface PersistedSupabaseSession {
+  url: string;
+  token: string;
+  admin: SupabaseAdminSessionUser;
+}
+
+function readPersistedSession(expectedUrl: string): PersistedSupabaseSession | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedSupabaseSession>;
+    if (
+      parsed &&
+      parsed.url === expectedUrl &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length >= 16 &&
+      parsed.admin &&
+      typeof parsed.admin.uid === 'string' &&
+      typeof parsed.admin.email === 'string'
+    ) {
+      return {
+        url: parsed.url,
+        token: parsed.token,
+        admin: parsed.admin,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedSession(url: string, token: string, admin: SupabaseAdminSessionUser): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    const payload: PersistedSupabaseSession = { url, token, admin };
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota/restriction errors
+  }
+}
+
+function clearPersistedSession(): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function clearLocalSession(): void {
+  sessionToken = null;
+  currentAdmin = null;
+  clearPersistedSession();
+  notifyListeners();
+}
+
 export function configureSupabaseClient(config: RuntimeSupabaseConfig): void {
   const baseUrl = normalizeSupabaseBaseUrl(config.supabaseUrl) || config.supabaseUrl.trim().replace(/\/+$/, '');
   activeConfig = {
     supabaseUrl: baseUrl,
     supabaseAnonKey: config.supabaseAnonKey.trim().replace(/^['"]+|['"]+$/g, '').trim(),
   };
+
+  // Restore active tab session so refreshing the page does not kick Admin back to login
+  const restored = readPersistedSession(baseUrl);
+  if (restored) {
+    sessionToken = restored.token;
+    currentAdmin = restored.admin;
+    notifyListeners();
+    // Validate token in the background against Supabase and clear if expired/revoked
+    void callSupabaseRpc<number>('forki_members_count', { p_token: restored.token }).catch((err) => {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('sesi admin') || msg.includes('tidak valid') || msg.includes('berakhir')) {
+        if (sessionToken === restored.token) {
+          clearLocalSession();
+        }
+      }
+    });
+  }
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -116,6 +194,9 @@ export async function callSupabaseRpc<T>(
       // ignore parse failure
     }
     const lower = message.toLowerCase();
+    if (code === '28000' || lower.includes('sesi admin tidak valid')) {
+      clearLocalSession();
+    }
     if (
       code === 'PGRST125' ||
       lower.includes('invalid path specified') ||
@@ -160,15 +241,16 @@ export async function supabaseAdminLogin(
   }
   sessionToken = result.token;
   currentAdmin = result.admin;
+  if (activeConfig) {
+    writePersistedSession(activeConfig.supabaseUrl, result.token, result.admin);
+  }
   notifyListeners();
   return result.admin;
 }
 
 export async function supabaseAdminLogout(): Promise<void> {
   const token = sessionToken;
-  sessionToken = null;
-  currentAdmin = null;
-  notifyListeners();
+  clearLocalSession();
   if (token && activeConfig) {
     await callSupabaseRpc('forki_admin_logout', { p_token: token }).catch(() => undefined);
   }
