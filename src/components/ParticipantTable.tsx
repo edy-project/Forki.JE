@@ -294,6 +294,7 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                   <th className="px-4 py-3 whitespace-nowrap">Kode Barcode</th>
                   <th className="px-4 py-3 whitespace-nowrap">Nama Peserta</th>
                   <th className="px-4 py-3 whitespace-nowrap">Instansi &amp; Kategori</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Event &amp; Penyelenggara</th>
                   <th className="px-4 py-3 whitespace-nowrap">Status Cetak</th>
                   <th className="px-4 py-3 whitespace-nowrap">Unduh PDF</th>
                   <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
@@ -313,6 +314,20 @@ export const ParticipantTable: React.FC<ParticipantTableProps> = ({
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       {[p.institution, p.category].filter(Boolean).join(' · ') || '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      {p.eventName || p.organizer ? (
+                        <>
+                          <p className="text-xs font-medium text-slate-900">
+                            {p.eventName || '—'}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {p.organizer || '—'}
+                          </p>
+                        </>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       {p.printQueueStatus === 'waiting' ? (

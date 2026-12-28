@@ -89,6 +89,8 @@
         "category": { "type": "string", "maxLength": 120 },
         "award": { "type": "string", "maxLength": 120 },
         "certificateNumber": { "type": "string", "maxLength": 100 },
+        "eventName": { "type": "string", "maxLength": 160 },
+        "organizer": { "type": "string", "maxLength": 160 },
         "isPrinted": { "type": "boolean" },
         "printCount": { "type": "number" },
         "printedAt": { "type": "string", "format": "date-time" },
@@ -259,7 +261,7 @@
     },
     "/events/{eventId}/assets/{assetId}": {
       "schema": { "$ref": "#/entities/TemplateAsset" },
-      "description": "Aset gambar template sertifikat."
+      "description": "Aset gambar template sertifikat (depan/belakang, logo, TTD) dan kartu anggota (depan/belakang)."
     },
     "/forkiMembers/{memberKey}": {
       "schema": { "$ref": "#/entities/ForkiMember" },

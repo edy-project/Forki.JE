@@ -23,6 +23,7 @@ export const DEFAULT_CERT_CONFIG: CertificateConfig = {
   showAward: true,
   showBuiltinTextOnCustom: false,
   customBgDataUrl: null,
+  customBgBackDataUrl: null,
   logoDataUrl: null,
   signature1DataUrl: null,
   signature2DataUrl: null,
@@ -223,7 +224,8 @@ export async function renderCertificateToCanvas(
   participant: Pick<
     Participant,
     'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
-  >
+  > &
+    Partial<Pick<Participant, 'eventName' | 'organizer'>>
 ): Promise<void> {
   if (document.fonts?.ready) {
     try {
@@ -350,10 +352,11 @@ export async function renderCertificateToCanvas(
 
   if (drawFullText) {
     const headerTop = config.logoDataUrl ? 344 : 262;
-    if (config.organizer.trim()) {
+    const effectiveOrganizer = (participant.organizer?.trim() || config.organizer.trim());
+    if (effectiveOrganizer) {
       ctx.fillStyle = palette.muted;
       ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(config.organizer.trim().toUpperCase(), cx, headerTop);
+      ctx.fillText(effectiveOrganizer.toUpperCase(), cx, headerTop);
     }
 
     ctx.fillStyle = palette.primary;
@@ -433,8 +436,9 @@ export async function renderCertificateToCanvas(
 
   if (drawFullText) {
     const descStart = config.showAward && participant.award ? detailYPos + 64 : detailYPos;
+    const effectiveEventName = participant.eventName?.trim() || config.eventName.trim();
     const categoryText = participant.category ? ` pada cabang ${participant.category}` : '';
-    const fullBody = `${config.bodyPrefix.trim()} ${config.eventName.trim()}${categoryText}`.trim();
+    const fullBody = `${config.bodyPrefix.trim()} ${effectiveEventName}${categoryText}`.trim();
     ctx.fillStyle = palette.muted;
     ctx.font = '400 32px "Plus Jakarta Sans", sans-serif';
     drawWrappedText(ctx, fullBody, cx, descStart, 1720, 48);
@@ -546,12 +550,38 @@ export async function renderCertificateToCanvas(
   }
 }
 
+export async function renderCertificateBackToCanvas(
+  canvas: HTMLCanvasElement,
+  backBgDataUrl: string | null | undefined
+): Promise<boolean> {
+  canvas.width = CERT_WIDTH;
+  canvas.height = CERT_HEIGHT;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, CERT_WIDTH, CERT_HEIGHT);
+
+  if (!backBgDataUrl) return false;
+
+  try {
+    const img = await loadImage(backBgDataUrl);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, CERT_WIDTH, CERT_HEIGHT);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function generateCertificateDataUrl(
   config: CertificateConfig,
   participant: Pick<
     Participant,
     'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
-  >
+  > &
+    Partial<Pick<Participant, 'eventName' | 'organizer'>>
 ): Promise<string> {
   const canvas = document.createElement('canvas');
   await renderCertificateToCanvas(canvas, config, participant);
@@ -563,7 +593,8 @@ export async function downloadCertificatePdf(
   participant: Pick<
     Participant,
     'barcode' | 'name' | 'institution' | 'category' | 'award' | 'certificateNumber'
-  >
+  > &
+    Partial<Pick<Participant, 'eventName' | 'organizer'>>
 ): Promise<string> {
   const dataUrl = await generateCertificateDataUrl(config, participant);
   const pdf = new jsPDF({
@@ -573,6 +604,19 @@ export async function downloadCertificatePdf(
     compress: true,
   });
   pdf.addImage(dataUrl, 'PNG', 0, 0, 297, 210, undefined, 'FAST');
+
+  if (config.customBgBackDataUrl) {
+    const backCanvas = document.createElement('canvas');
+    const renderedBack = await renderCertificateBackToCanvas(
+      backCanvas,
+      config.customBgBackDataUrl
+    );
+    if (renderedBack) {
+      pdf.addPage('a4', 'landscape');
+      pdf.addImage(backCanvas.toDataURL('image/png', 1.0), 'PNG', 0, 0, 297, 210, undefined, 'FAST');
+    }
+  }
+
   const safeName = (participant.name || 'peserta')
     .replace(/[^a-zA-Z0-9\s-]/g, '')
     .trim()

@@ -24,6 +24,7 @@ import type {
   CsvOfficerInput,
   CsvParticipantInput,
   EventDoc,
+  MemberCardTemplates,
   MemberDoc,
   OfficerDoc,
   Participant,
@@ -234,6 +235,10 @@ function MainApp() {
 
   // Certificate config & synced template assets
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
+  const [memberCardTemplates, setMemberCardTemplates] = useState<MemberCardTemplates>({
+    frontDataUrl: null,
+    backDataUrl: null,
+  });
 
   // Scan desk state
   const [activeParticipant, setActiveParticipant] = useState<Participant | null>(null);
@@ -273,22 +278,30 @@ function MainApp() {
 
   // Load event settings & template images once on event activation
   const loadEventTemplateAssets = useCallback(async (eventId: string) => {
-    const [settings, bg, logo, sig1, sig2] = await Promise.all([
+    const [settings, bg, bgBack, logo, sig1, sig2, cardFront, cardBack] = await Promise.all([
       loadCertificateSettings(eventId).catch(() => null),
       loadTemplateAsset(eventId, 'templateBg').catch(() => null),
+      loadTemplateAsset(eventId, 'templateBgBack').catch(() => null),
       loadTemplateAsset(eventId, 'logo').catch(() => null),
       loadTemplateAsset(eventId, 'signature1').catch(() => null),
       loadTemplateAsset(eventId, 'signature2').catch(() => null),
+      loadTemplateAsset(eventId, 'memberCardFront').catch(() => null),
+      loadTemplateAsset(eventId, 'memberCardBack').catch(() => null),
     ]);
     setCertConfig((prev) => ({
       ...prev,
       ...(settings || {}),
       customBgDataUrl: bg,
+      customBgBackDataUrl: bgBack,
       logoDataUrl: logo,
       signature1DataUrl: sig1,
       signature2DataUrl: sig2,
       hasCustomBg: Boolean(bg || settings?.hasCustomBg),
     }));
+    setMemberCardTemplates({
+      frontDataUrl: cardFront,
+      backDataUrl: cardBack,
+    });
   }, []);
 
   const openEventWorkspace = useCallback(
@@ -1282,9 +1295,11 @@ function MainApp() {
             {activeTab === 'template' && (
               <TemplateEditor
                 config={certConfig}
+                memberCardTemplates={memberCardTemplates}
                 previewParticipant={activeParticipant || tableItems[0] || null}
                 isAdmin={isAdmin}
                 onChange={setCertConfig}
+                onMemberCardTemplatesChange={setMemberCardTemplates}
                 onOpenCardEditor={() => setActiveTab('member-input')}
                 onRequestSaveSettings={() =>
                   setConfirmState({
@@ -1308,11 +1323,20 @@ function MainApp() {
                       theme: 'custom',
                       hasCustomBg: true,
                     });
+                  } else if (assetId === 'memberCardFront') {
+                    setMemberCardTemplates((prev) => ({ ...prev, frontDataUrl: dataUrl }));
+                  } else if (assetId === 'memberCardBack') {
+                    setMemberCardTemplates((prev) => ({ ...prev, backDataUrl: dataUrl }));
                   }
                   setStatusBanner('Gambar template berhasil disimpan & disinkronkan ke semua laptop.');
                 }}
                 onDeleteCloudAsset={async (assetId: TemplateAssetId) => {
                   await deleteTemplateAsset(activeEvent.eventId, assetId);
+                  if (assetId === 'memberCardFront') {
+                    setMemberCardTemplates((prev) => ({ ...prev, frontDataUrl: null }));
+                  } else if (assetId === 'memberCardBack') {
+                    setMemberCardTemplates((prev) => ({ ...prev, backDataUrl: null }));
+                  }
                   setStatusBanner('Gambar template dihapus dari cloud.');
                 }}
               />
@@ -1320,6 +1344,8 @@ function MainApp() {
 
             {activeTab === 'members' && isAdmin && (
               <ForkiMembersPanel
+                frontTemplateUrl={memberCardTemplates.frontDataUrl}
+                backTemplateUrl={memberCardTemplates.backDataUrl}
                 onStatusMessage={(msg) => setStatusBanner(msg)}
                 onConfirmDelete={(member, onConfirmed) =>
                   setConfirmState({
@@ -1345,7 +1371,11 @@ function MainApp() {
                     Forki.JE dan ditampilkan pada template kartu anggota resmi.
                   </p>
                 </div>
-                <ForkiCardEditor isAdmin={isAdmin} />
+                <ForkiCardEditor
+                  isAdmin={isAdmin}
+                  frontTemplateUrl={memberCardTemplates.frontDataUrl}
+                  backTemplateUrl={memberCardTemplates.backDataUrl}
+                />
               </div>
             )}
 

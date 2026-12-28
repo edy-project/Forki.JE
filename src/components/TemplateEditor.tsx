@@ -14,6 +14,7 @@ import {
 import type {
   CertificateConfig,
   CertificateThemeId,
+  MemberCardTemplates,
   Participant,
   TemplateAssetId,
 } from '../types';
@@ -21,6 +22,7 @@ import {
   CERT_HEIGHT,
   CERT_WIDTH,
   DEFAULT_CERT_CONFIG,
+  renderCertificateBackToCanvas,
   renderCertificateToCanvas,
 } from '../lib/certificateRenderer';
 import { DEFAULT_FORKI_VALID_UNTIL } from '../lib/forkiMemberUtils';
@@ -29,9 +31,11 @@ import { FORKI_CARD_TEMPLATE_URL } from './ForkiMemberCard';
 
 interface TemplateEditorProps {
   config: CertificateConfig;
+  memberCardTemplates: MemberCardTemplates;
   previewParticipant: Participant | null;
   isAdmin: boolean;
   onChange: (next: CertificateConfig) => void;
+  onMemberCardTemplatesChange: (next: MemberCardTemplates) => void;
   onRequestSaveSettings: () => void;
   onUploadCloudAsset: (assetId: TemplateAssetId, dataUrl: string) => Promise<void>;
   onDeleteCloudAsset: (assetId: TemplateAssetId) => Promise<void>;
@@ -69,26 +73,36 @@ const FIELD_MAPPING_ROWS: Array<[string, string]> = [
 
 export const TemplateEditor: React.FC<TemplateEditorProps> = ({
   config,
+  memberCardTemplates,
   previewParticipant,
   isAdmin,
   onChange,
+  onMemberCardTemplatesChange,
   onRequestSaveSettings,
   onUploadCloudAsset,
   onDeleteCloudAsset,
   onOpenCardEditor,
 }) => {
   const [templateTab, setTemplateTab] = useState<'member' | 'certificate'>('member');
+  const [certPreviewSide, setCertPreviewSide] = useState<'front' | 'back'>('front');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadingKey, setUploadingKey] = useState<TemplateAssetId | null>(null);
   const sample = previewParticipant || PLACEHOLDER_PREVIEW;
 
   useEffect(() => {
     if (templateTab !== 'certificate') return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    void renderCertificateToCanvas(canvas, config, sample);
-  }, [config, sample, templateTab]);
+    if (certPreviewSide === 'front') {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      void renderCertificateToCanvas(canvas, config, sample);
+    } else {
+      const backCanvas = backCanvasRef.current;
+      if (!backCanvas) return;
+      void renderCertificateBackToCanvas(backCanvas, config.customBgBackDataUrl);
+    }
+  }, [config, sample, templateTab, certPreviewSide]);
 
   const handleUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -100,10 +114,20 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
     setUploadingKey(assetId);
 
     try {
+      const isFullPage =
+        assetId === 'templateBg' ||
+        assetId === 'templateBgBack' ||
+        assetId === 'memberCardFront' ||
+        assetId === 'memberCardBack';
+
       const dataUrl = await compressImageToDataUrl(
         file,
-        assetId === 'templateBg'
-          ? { maxWidth: 2000, maxChars: 680_000, preferPng: false }
+        isFullPage
+          ? {
+              maxWidth: assetId.startsWith('memberCard') ? 1600 : 2000,
+              maxChars: 680_000,
+              preferPng: false,
+            }
           : { maxWidth: 800, maxChars: 280_000, preferPng: true }
       );
 
@@ -113,6 +137,14 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
 
       if (assetId === 'templateBg') {
         onChange({ ...config, theme: 'custom', customBgDataUrl: dataUrl, hasCustomBg: true });
+        setCertPreviewSide('front');
+      } else if (assetId === 'templateBgBack') {
+        onChange({ ...config, customBgBackDataUrl: dataUrl });
+        setCertPreviewSide('back');
+      } else if (assetId === 'memberCardFront') {
+        onMemberCardTemplatesChange({ ...memberCardTemplates, frontDataUrl: dataUrl });
+      } else if (assetId === 'memberCardBack') {
+        onMemberCardTemplatesChange({ ...memberCardTemplates, backDataUrl: dataUrl });
       } else if (assetId === 'logo') {
         onChange({ ...config, logoDataUrl: dataUrl });
       } else if (assetId === 'signature1') {
@@ -135,6 +167,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       if (isAdmin) await onDeleteCloudAsset(assetId);
       if (assetId === 'templateBg') {
         onChange({ ...config, customBgDataUrl: null, hasCustomBg: false });
+      } else if (assetId === 'templateBgBack') {
+        onChange({ ...config, customBgBackDataUrl: null });
+      } else if (assetId === 'memberCardFront') {
+        onMemberCardTemplatesChange({ ...memberCardTemplates, frontDataUrl: null });
+      } else if (assetId === 'memberCardBack') {
+        onMemberCardTemplatesChange({ ...memberCardTemplates, backDataUrl: null });
       } else if (assetId === 'logo') {
         onChange({ ...config, logoDataUrl: null });
       } else if (assetId === 'signature1') {
@@ -166,12 +204,12 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           {templateTab === 'member' ? (
             <a
-              href={FORKI_CARD_TEMPLATE_URL}
-              download="Template_Kartu_Anggota_FORKI_Jepara.jpg"
+              href={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
+              download="Template_Kartu_Anggota_Depan_FORKI_Jepara.jpg"
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#7D0606] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#5C0404] whitespace-nowrap shrink-0"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
-              Unduh Foto Template
+              Unduh Template Depan
             </a>
           ) : (
             <>
@@ -191,6 +229,7 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                   onChange({
                     ...DEFAULT_CERT_CONFIG,
                     customBgDataUrl: config.customBgDataUrl,
+                    customBgBackDataUrl: config.customBgBackDataUrl,
                     hasCustomBg: config.hasCustomBg,
                   })
                 }
@@ -241,54 +280,209 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
       </div>
 
       {templateTab === 'member' ? (
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <section className="rounded-xl border border-slate-200 bg-white p-5 xl:col-span-7">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Foto Template Resmi (Aktif)
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Resolusi 1600 × 1011 px · Dipakai otomatis setelah scan barcode dan isi No.
-                  Regestrasi.
-                </p>
-              </div>
-              <span className="rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
-                Aktif
-              </span>
+        <div className="space-y-6">
+          {uploadError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+              <span>{uploadError}</span>
             </div>
-            <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm">
-              <img
-                src={FORKI_CARD_TEMPLATE_URL}
-                alt="Foto Template Resmi Kartu Anggota FORKI Kabupaten Jepara"
-                className="block h-auto w-full object-cover"
-              />
-            </div>
-          </section>
+          )}
 
-          <section className="flex flex-col justify-between gap-5 rounded-xl border border-slate-200 bg-white p-5 xl:col-span-5">
-            <div>
+          {/* Front & Back Member Card Template Uploaders */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Member Card FRONT */}
+            <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Desain Kartu — Tampak Depan
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Disarankan ukuran 1600 × 1011 px (JPG/PNG/WebP).
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                      memberCardTemplates.frontDataUrl
+                        ? 'bg-sky-50 text-sky-700'
+                        : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    {memberCardTemplates.frontDataUrl ? 'Kustom' : 'Bawaan'}
+                  </span>
+                </div>
+                <div
+                  className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm"
+                  style={{ aspectRatio: '1600 / 1011' }}
+                >
+                  <img
+                    src={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
+                    alt="Desain Tampak Depan Kartu Anggota FORKI"
+                    className="block h-full w-full object-cover"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {isAdmin && (
+                  <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#7D0606] px-3.5 text-xs font-semibold text-white hover:bg-[#5C0404] whitespace-nowrap">
+                    {uploadingKey === 'memberCardFront' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {memberCardTemplates.frontDataUrl
+                      ? 'Ganti Tampak Depan'
+                      : 'Upload Tampak Depan'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleUpload(e, 'memberCardFront')}
+                      disabled={uploadingKey !== null}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
+                <a
+                  href={memberCardTemplates.frontDataUrl || FORKI_CARD_TEMPLATE_URL}
+                  download="Template_Kartu_Anggota_Depan_FORKI.jpg"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Unduh
+                </a>
+                {memberCardTemplates.frontDataUrl && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveAsset('memberCardFront')}
+                    disabled={uploadingKey !== null}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Pakai Bawaan
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* Member Card BACK */}
+            <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+              <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900">
+                      Desain Kartu — Tampak Belakang
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Opsional · Ukuran 1600 × 1011 px (tata tertib, stempel, tanda tangan).
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                      memberCardTemplates.backDataUrl
+                        ? 'bg-sky-50 text-sky-700'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {memberCardTemplates.backDataUrl ? 'Aktif' : 'Belum diunggah'}
+                  </span>
+                </div>
+                <div
+                  className="flex items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50"
+                  style={{ aspectRatio: '1600 / 1011' }}
+                >
+                  {memberCardTemplates.backDataUrl ? (
+                    <img
+                      src={memberCardTemplates.backDataUrl}
+                      alt="Desain Tampak Belakang Kartu Anggota FORKI"
+                      className="block h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="px-6 text-center text-slate-500">
+                      <IdCard className="mx-auto h-9 w-9 text-slate-300" aria-hidden="true" />
+                      <p className="mt-2 text-xs font-semibold text-slate-600">
+                        Belum ada desain tampak belakang
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Unggah gambar tampak belakang agar peserta bisa melihat &amp; mengunduh kedua sisi kartu.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {isAdmin && (
+                  <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#1E3A5F] px-3.5 text-xs font-semibold text-white hover:bg-[#162C49] whitespace-nowrap">
+                    {uploadingKey === 'memberCardBack' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {memberCardTemplates.backDataUrl
+                      ? 'Ganti Tampak Belakang'
+                      : 'Upload Tampak Belakang'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleUpload(e, 'memberCardBack')}
+                      disabled={uploadingKey !== null}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
+                {memberCardTemplates.backDataUrl && (
+                  <a
+                    href={memberCardTemplates.backDataUrl}
+                    download="Template_Kartu_Anggota_Belakang_FORKI.jpg"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Unduh
+                  </a>
+                )}
+                {memberCardTemplates.backDataUrl && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveAsset('memberCardBack')}
+                    disabled={uploadingKey !== null}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+
+          <section className="grid grid-cols-1 gap-5 rounded-xl border border-slate-200 bg-white p-5 lg:grid-cols-12 lg:items-center">
+            <div className="lg:col-span-8">
               <h2 className="text-sm font-semibold text-slate-900">
-                Pemetaan Kolom Otomatis
+                Pemetaan Kolom Otomatis (Tampak Depan)
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Setiap anggota di database otomatis mengisi kolom pada desain resmi ini.
+                Setiap anggota di database otomatis mengisi kolom pada desain tampak depan ini.
               </p>
-              <div className="mt-4 overflow-x-auto">
+              <div className="mt-3 overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-2 pr-3 font-semibold">Kolom</th>
-                      <th className="py-2 font-semibold">Sumber Data</th>
+                      <th className="py-1.5 pr-3 font-semibold">Kolom</th>
+                      <th className="py-1.5 font-semibold">Sumber Data</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {FIELD_MAPPING_ROWS.map(([label, source]) => (
                       <tr key={label}>
-                        <td className="py-2 pr-3 font-mono font-semibold text-[#7D0606]">
+                        <td className="py-1.5 pr-3 font-mono font-semibold text-[#7D0606]">
                           {label}
                         </td>
-                        <td className="py-2 text-slate-700">{source}</td>
+                        <td className="py-1.5 text-slate-700">{source}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -297,10 +491,9 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
             </div>
 
             {onOpenCardEditor && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 lg:col-span-4">
                 <p className="text-xs text-slate-600">
-                  Ingin input manual data atlet, unggah foto, atau pratinjau kartu dengan data
-                  berbeda?
+                  Ingin input manual data atlet, unggah foto, atau pratinjau kartu depan &amp; belakang?
                 </p>
                 <button
                   type="button"
@@ -400,6 +593,55 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 </label>
               </div>
             )}
+
+            {/* Certificate BACK template uploader */}
+            <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-900">
+                    Template Belakang Sertifikat (Opsional)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Jika diunggah, file PDF otomatis berisi 2 halaman (Depan &amp; Belakang).
+                  </p>
+                </div>
+                {config.customBgBackDataUrl && (
+                  <span className="shrink-0 rounded-md bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                    Aktif
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap">
+                  {uploadingKey === 'templateBgBack' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ImagePlus className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
+                  )}
+                  {config.customBgBackDataUrl
+                    ? 'Ganti Template Belakang'
+                    : 'Unggah Template Belakang'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleUpload(e, 'templateBgBack')}
+                    disabled={uploadingKey !== null}
+                    className="sr-only"
+                  />
+                </label>
+                {config.customBgBackDataUrl && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveAsset('templateBgBack')}
+                    disabled={uploadingKey !== null}
+                    className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </div>
           </section>
 
           {/* Calibration sliders */}
@@ -668,21 +910,89 @@ export const TemplateEditor: React.FC<TemplateEditorProps> = ({
         </div>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 xl:col-span-7">
-          <div className="mb-3 flex items-center justify-between gap-4">
-            <h2 className="text-sm font-semibold text-slate-900">Pratinjau Langsung</h2>
-            <span className="text-xs text-slate-500">
-              {previewParticipant ? `Contoh: ${previewParticipant.name}` : 'Contoh teks pratinjau'}
-            </span>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Pratinjau Langsung {certPreviewSide === 'front' ? '(Depan)' : '(Belakang)'}
+              </h2>
+              <span className="text-xs text-slate-500">
+                {certPreviewSide === 'front'
+                  ? previewParticipant
+                    ? `Contoh: ${previewParticipant.name}`
+                    : 'Contoh teks pratinjau'
+                  : config.customBgBackDataUrl
+                    ? 'Halaman ke-2 PDF sertifikat (A4 lanskap)'
+                    : 'Belum ada template belakang yang diunggah'}
+              </span>
+            </div>
+            <div
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+              role="tablist"
+              aria-label="Pilih sisi sertifikat"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={certPreviewSide === 'front'}
+                onClick={() => setCertPreviewSide('front')}
+                className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+                  certPreviewSide === 'front'
+                    ? 'bg-white text-[#1E3A5F] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Depan
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={certPreviewSide === 'back'}
+                onClick={() => setCertPreviewSide('back')}
+                className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+                  certPreviewSide === 'back'
+                    ? 'bg-white text-[#1E3A5F] shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Belakang
+              </button>
+            </div>
           </div>
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
-            <canvas
-              ref={canvasRef}
-              width={CERT_WIDTH}
-              height={CERT_HEIGHT}
-              className="block h-auto w-full"
-              aria-label="Pratinjau template sertifikat"
-            />
-          </div>
+
+          {certPreviewSide === 'front' ? (
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
+              <canvas
+                ref={canvasRef}
+                width={CERT_WIDTH}
+                height={CERT_HEIGHT}
+                className="block h-auto w-full"
+                aria-label="Pratinjau template sertifikat depan"
+              />
+            </div>
+          ) : config.customBgBackDataUrl ? (
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shadow-sm">
+              <canvas
+                ref={backCanvasRef}
+                width={CERT_WIDTH}
+                height={CERT_HEIGHT}
+                className="block h-auto w-full"
+                aria-label="Pratinjau template sertifikat belakang"
+              />
+            </div>
+          ) : (
+            <div
+              className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-6 text-center"
+              style={{ aspectRatio: `${CERT_WIDTH} / ${CERT_HEIGHT}` }}
+            >
+              <FileBadge2 className="h-10 w-10 text-slate-300" aria-hidden="true" />
+              <p className="mt-2 text-xs font-semibold text-slate-600">
+                Belum ada template belakang sertifikat
+              </p>
+              <p className="mt-1 max-w-sm text-[11px] text-slate-500">
+                Klik tombol Unggah Template Belakang di samping untuk menambahkan halaman ke-2 pada sertifikat PDF.
+              </p>
+            </div>
+          )}
         </section>
       </div>
         </>

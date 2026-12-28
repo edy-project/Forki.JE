@@ -64,6 +64,8 @@ import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 import { ForkiRecapPrintModal } from './ForkiRecapPrintModal';
 
 interface ForkiMembersPanelProps {
+  frontTemplateUrl?: string | null;
+  backTemplateUrl?: string | null;
   onStatusMessage: (msg: string) => void;
   onConfirmDelete: (member: ForkiMember, onConfirmed: () => Promise<void>) => void;
 }
@@ -97,6 +99,8 @@ function parseCsvOrTsvText(rawText: string) {
 }
 
 export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
+  frontTemplateUrl,
+  backTemplateUrl,
   onStatusMessage,
   onConfirmDelete,
 }) => {
@@ -1498,7 +1502,11 @@ export const ForkiMembersPanel: React.FC<ForkiMembersPanelProps> = ({
                 Memuat foto kartu…
               </div>
             ) : (
-              <ForkiMemberCard member={previewMember} />
+              <ForkiMemberCard
+                member={previewMember}
+                frontTemplateUrl={frontTemplateUrl}
+                backTemplateUrl={backTemplateUrl}
+              />
             )}
           </div>
         </div>

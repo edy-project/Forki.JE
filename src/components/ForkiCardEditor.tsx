@@ -32,6 +32,8 @@ import { ForkiPhotoCropModal } from './ForkiPhotoCropModal';
 
 interface ForkiCardEditorProps {
   isAdmin: boolean;
+  frontTemplateUrl?: string | null;
+  backTemplateUrl?: string | null;
 }
 
 const DEFAULT_DRAFT: ForkiMemberInput = {
@@ -48,7 +50,11 @@ const DEFAULT_DRAFT: ForkiMemberInput = {
   removePhoto: false,
 };
 
-export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => {
+export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({
+  isAdmin,
+  frontTemplateUrl,
+  backTemplateUrl,
+}) => {
   const [draft, setDraft] = useState<ForkiMemberInput>(DEFAULT_DRAFT);
   const [lookupInput, setLookupInput] = useState('');
   const [loadingLookup, setLoadingLookup] = useState(false);
@@ -550,6 +556,8 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
             </div>
             <ForkiMemberCard
               member={previewMember}
+              frontTemplateUrl={frontTemplateUrl}
+              backTemplateUrl={backTemplateUrl}
               showDownloadButton={true}
               showStatusCaption={true}
             />
@@ -559,17 +567,17 @@ export const ForkiCardEditor: React.FC<ForkiCardEditorProps> = ({ isAdmin }) => 
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Foto Template Resmi (Referensi Asli)
+                  Foto Template Depan (Aktif)
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Resolusi 1600 × 1011 px · Logo, header, judul, dan bingkai dipakai langsung.
+                  Resolusi 1600 × 1011 px · Diatur melalui menu Template.
                 </p>
               </div>
             </div>
             <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-100 shadow-sm">
               <img
-                src={FORKI_CARD_TEMPLATE_URL}
-                alt="Foto Template Resmi Kartu Anggota FORKI Kabupaten Jepara"
+                src={frontTemplateUrl || FORKI_CARD_TEMPLATE_URL}
+                alt="Foto Template Aktif Kartu Anggota FORKI Kabupaten Jepara"
                 className="block h-auto w-full object-cover"
               />
             </div>

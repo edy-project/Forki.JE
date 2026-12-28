@@ -70,6 +70,8 @@ export interface Participant {
   category: string;
   award: string;
   certificateNumber: string;
+  eventName?: string;
+  organizer?: string;
   isPrinted: boolean;
   printCount: number;
   printedAt: string; // formatted Indonesian timestamp for UI
@@ -127,6 +129,7 @@ export interface CertificateConfig {
   showAward: boolean;
   showBuiltinTextOnCustom: boolean;
   customBgDataUrl: string | null;
+  customBgBackDataUrl?: string | null;
   logoDataUrl: string | null;
   signature1DataUrl: string | null;
   signature2DataUrl: string | null;
@@ -141,7 +144,19 @@ export interface CertificateConfig {
   qrY: number;
 }
 
-export type TemplateAssetId = 'templateBg' | 'logo' | 'signature1' | 'signature2';
+export type TemplateAssetId =
+  | 'templateBg'
+  | 'templateBgBack'
+  | 'logo'
+  | 'signature1'
+  | 'signature2'
+  | 'memberCardFront'
+  | 'memberCardBack';
+
+export interface MemberCardTemplates {
+  frontDataUrl: string | null;
+  backDataUrl: string | null;
+}
 
 export interface ConfirmDialogState {
   isOpen: boolean;
@@ -165,6 +180,8 @@ export interface CsvParticipantInput {
   category: string;
   award: string;
   certificateNumber: string;
+  eventName?: string;
+  organizer?: string;
 }
 
 export type ForkiMemberStatus = 'aktif' | 'nonaktif';

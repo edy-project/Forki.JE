@@ -286,6 +286,18 @@ export const ScanPrintDesk: React.FC<ScanPrintDeskProps> = ({
                   </dd>
                 </div>
                 <div>
+                  <dt className="text-slate-500">Event</dt>
+                  <dd className="mt-0.5 font-medium text-slate-900">
+                    {activeParticipant.eventName || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Penyelenggara</dt>
+                  <dd className="mt-0.5 font-medium text-slate-900">
+                    {activeParticipant.organizer || '—'}
+                  </dd>
+                </div>
+                <div>
                   <dt className="text-slate-500">Waktu Cetak Terakhir</dt>
                   <dd className="mt-0.5 font-mono text-slate-800 tabular-nums">
                     {activeParticipant.printedAt || '—'}

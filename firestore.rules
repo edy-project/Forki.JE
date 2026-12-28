@@ -183,7 +183,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'eventId', 'barcode', 'name', 'nameLower', 'institution', 'category', 'award',
-          'certificateNumber', 'isPrinted', 'printCount', 'printedAt',
+          'certificateNumber', 'eventName', 'organizer', 'isPrinted', 'printCount', 'printedAt',
           'printedByUid', 'printedByOfficerId', 'printedByName',
           'isDownloaded', 'downloadCount', 'downloadedAt',
           'isInPrintQueue', 'printQueueStatus', 'printQueuedAt',
@@ -197,6 +197,8 @@ service cloud.firestore {
         && data.category is string && data.category.size() <= 120
         && data.award is string && data.award.size() <= 120
         && data.certificateNumber is string && data.certificateNumber.size() <= 100
+        && (!('eventName' in data) || (data.eventName is string && data.eventName.size() <= 160))
+        && (!('organizer' in data) || (data.organizer is string && data.organizer.size() <= 160))
         && data.isPrinted is bool
         && data.printCount is int && data.printCount >= 0
         && (data.printedAt == null || data.printedAt is timestamp)
@@ -477,7 +479,7 @@ service cloud.firestore {
             // Admin: edit participant details or reset statuses
             (isEventAdmin(eventId) && incoming().diff(existing()).affectedKeys().hasOnly([
               'barcode', 'name', 'nameLower', 'institution', 'category', 'award',
-              'certificateNumber', 'isPrinted', 'printCount', 'printedAt',
+              'certificateNumber', 'eventName', 'organizer', 'isPrinted', 'printCount', 'printedAt',
               'printedByUid', 'printedByOfficerId', 'printedByName',
               'isDownloaded', 'downloadCount', 'downloadedAt',
               'isInPrintQueue', 'printQueueStatus', 'printQueuedAt',
@@ -581,18 +583,18 @@ service cloud.firestore {
         allow delete: if isValidId(eventId) && settingId == 'certificate' && isEventAdmin(eventId);
       }
 
-      // Template image assets
+      // Template image assets (front/back certificate & member card designs)
       match /assets/{assetId} {
         allow get: if isValidId(eventId)
-          && assetId in ['templateBg', 'logo', 'signature1', 'signature2'];
+          && assetId in ['templateBg', 'templateBgBack', 'logo', 'signature1', 'signature2', 'memberCardFront', 'memberCardBack'];
         allow create, update: if isValidId(eventId)
-          && assetId in ['templateBg', 'logo', 'signature1', 'signature2']
+          && assetId in ['templateBg', 'templateBgBack', 'logo', 'signature1', 'signature2', 'memberCardFront', 'memberCardBack']
           && isEventAdmin(eventId)
           && isValidTemplateAsset(incoming())
           && incoming().updatedBy == request.auth.uid
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(eventId)
-          && assetId in ['templateBg', 'logo', 'signature1', 'signature2']
+          && assetId in ['templateBg', 'templateBgBack', 'logo', 'signature1', 'signature2', 'memberCardFront', 'memberCardBack']
           && isEventAdmin(eventId);
       }
     }

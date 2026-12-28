@@ -67,6 +67,10 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
   const [activeEventId, setActiveEventId] = useState(initialEventId);
   const [eventDoc, setEventDoc] = useState<EventDoc | null>(null);
   const [certConfig, setCertConfig] = useState<CertificateConfig>(DEFAULT_CERT_CONFIG);
+  const [memberCardTemplates, setMemberCardTemplates] = useState<{
+    frontDataUrl: string | null;
+    backDataUrl: string | null;
+  }>({ frontDataUrl: null, backDataUrl: null });
   const [isLoadingEvent, setIsLoadingEvent] = useState(false);
 
   const [codeInput, setCodeInput] = useState(initialCode);
@@ -109,21 +113,29 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
       setActiveEventId(slug);
       loadedEventRef.current = slug;
 
-      const [settings, bg, logo, sig1, sig2] = await Promise.all([
+      const [settings, bg, bgBack, logo, sig1, sig2, cardFront, cardBack] = await Promise.all([
         loadCertificateSettings(slug).catch(() => null),
         loadTemplateAsset(slug, 'templateBg').catch(() => null),
+        loadTemplateAsset(slug, 'templateBgBack').catch(() => null),
         loadTemplateAsset(slug, 'logo').catch(() => null),
         loadTemplateAsset(slug, 'signature1').catch(() => null),
         loadTemplateAsset(slug, 'signature2').catch(() => null),
+        loadTemplateAsset(slug, 'memberCardFront').catch(() => null),
+        loadTemplateAsset(slug, 'memberCardBack').catch(() => null),
       ]);
       setCertConfig({
         ...DEFAULT_CERT_CONFIG,
         ...(settings || {}),
         customBgDataUrl: bg,
+        customBgBackDataUrl: bgBack,
         logoDataUrl: logo,
         signature1DataUrl: sig1,
         signature2DataUrl: sig2,
         hasCustomBg: Boolean(bg || settings?.hasCustomBg),
+      });
+      setMemberCardTemplates({
+        frontDataUrl: cardFront,
+        backDataUrl: cardBack,
       });
       return ev;
     } catch {
@@ -534,7 +546,11 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                 Cek No. Regestrasi Lain
               </button>
 
-              <ForkiMemberCard member={foundMember} />
+              <ForkiMemberCard
+                member={foundMember}
+                frontTemplateUrl={memberCardTemplates.frontDataUrl}
+                backTemplateUrl={memberCardTemplates.backDataUrl}
+              />
             </div>
           )
         ) : !participant ? (
@@ -782,6 +798,22 @@ export const ParticipantPortal: React.FC<ParticipantPortalProps> = ({
                         <dt className="text-slate-500">Predikat</dt>
                         <dd className="text-right font-semibold text-slate-900">
                           {participant.award}
+                        </dd>
+                      </div>
+                    )}
+                    {participant.eventName && (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-500">Event</dt>
+                        <dd className="text-right font-medium text-slate-800">
+                          {participant.eventName}
+                        </dd>
+                      </div>
+                    )}
+                    {participant.organizer && (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-500">Penyelenggara</dt>
+                        <dd className="text-right font-medium text-slate-800">
+                          {participant.organizer}
                         </dd>
                       </div>
                     )}

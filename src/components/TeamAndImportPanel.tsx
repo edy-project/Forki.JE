@@ -59,7 +59,9 @@ type CsvColumnKey =
   | 'institution'
   | 'category'
   | 'award'
-  | 'certificateNumber';
+  | 'certificateNumber'
+  | 'eventName'
+  | 'organizer';
 
 const CSV_FIELDS: Array<{ key: CsvColumnKey; label: string; required?: boolean }> = [
   { key: 'barcode', label: 'Kode / Barcode', required: true },
@@ -68,6 +70,8 @@ const CSV_FIELDS: Array<{ key: CsvColumnKey; label: string; required?: boolean }
   { key: 'category', label: 'Kategori Lomba' },
   { key: 'award', label: 'Predikat / Juara' },
   { key: 'certificateNumber', label: 'Nomor Sertifikat' },
+  { key: 'eventName', label: 'Nama Event' },
+  { key: 'organizer', label: 'Penyelenggara' },
 ];
 
 function normalizeHeader(h: string): string {
@@ -96,6 +100,8 @@ function autoDetectCsvMapping(headers: string[]): Record<CsvColumnKey, string> {
     category: find(['kategorilomba', 'cabanglomba', 'kategori', 'lomba', 'bidang', 'category']),
     award: find(['predikat', 'juara', 'peringkat', 'penghargaan', 'sebagai', 'peran', 'award']),
     certificateNumber: find(['nosertifikat', 'nomorsertifikat', 'nomor', 'certno']),
+    eventName: find(['namaevent', 'event', 'namaacara', 'acara', 'kejuaraan', 'kegiatan']),
+    organizer: find(['penyelenggara', 'organizer', 'panitia', 'eo', 'instansipenyelenggara']),
   };
 }
 
@@ -271,6 +277,8 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
     category: '',
     award: '',
     certificateNumber: '',
+    eventName: '',
+    organizer: '',
   });
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -337,6 +345,8 @@ export const TeamAndImportPanel: React.FC<TeamAndImportPanelProps> = ({
       category: csvMap.category ? String(r[csvMap.category] ?? '') : '',
       award: csvMap.award ? String(r[csvMap.award] ?? '') : '',
       certificateNumber: csvMap.certificateNumber ? String(r[csvMap.certificateNumber] ?? '') : '',
+      eventName: csvMap.eventName ? String(r[csvMap.eventName] ?? '') : '',
+      organizer: csvMap.organizer ? String(r[csvMap.organizer] ?? '') : '',
     }));
 
     try {

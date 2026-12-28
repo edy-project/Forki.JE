@@ -10,6 +10,8 @@ export const FORKI_CARD_HEIGHT = 1011;
 
 interface ForkiMemberCardProps {
   member: ForkiMember;
+  frontTemplateUrl?: string | null;
+  backTemplateUrl?: string | null;
   showDownloadButton?: boolean;
   showStatusCaption?: boolean;
 }
@@ -86,7 +88,10 @@ function wrapCanvasText(
  * The real crest, header, angled charcoal bands, curved edge lines, KARTU ANGGOTA title,
  * and footer accents come directly from the official template image.
  */
-async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
+async function renderForkiCardToPng(
+  member: ForkiMember,
+  frontTemplateUrl?: string | null
+): Promise<string> {
   const width = FORKI_CARD_WIDTH;
   const height = FORKI_CARD_HEIGHT;
   const canvas = document.createElement('canvas');
@@ -95,12 +100,12 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas tidak didukung browser.');
 
-  // 1. Base white + official template photo
+  // 1. Base white + official or custom front template photo
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
 
   try {
-    const templateImg = await loadImage(FORKI_CARD_TEMPLATE_URL);
+    const templateImg = await loadImage(frontTemplateUrl || FORKI_CARD_TEMPLATE_URL);
     ctx.drawImage(templateImg, 0, 0, width, height);
   } catch {
     // Fallback maroon header/footer if image fails to load
@@ -244,8 +249,8 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
     ctx.fillText(label, labelX, cy);
     ctx.fillText(':', colonX, cy);
 
-    if (label === 'ALAMAT') {
-      // Keep ALAMAT font size fixed (35px, matching all other fields); wrap long addresses to 2 lines
+    if (label === 'NAMA' || label === 'ALAMAT') {
+      // Keep NAMA and ALAMAT font size fixed (35px, matching all other fields); wrap long text to 2 lines
       ctx.font = '700 35px "Plus Jakarta Sans", Arial, sans-serif';
       if (ctx.measureText(value).width <= maxValueW) {
         ctx.fillText(value, valueX, cy);
@@ -301,12 +306,16 @@ async function renderForkiCardToPng(member: ForkiMember): Promise<string> {
 
 export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
   member,
+  frontTemplateUrl,
+  backTemplateUrl,
   showDownloadButton = true,
   showStatusCaption = true,
 }) => {
   const [downloading, setDownloading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [cardSide, setCardSide] = useState<'front' | 'back'>('front');
 
+  const resolvedFrontUrl = frontTemplateUrl || FORKI_CARD_TEMPLATE_URL;
   const effectivePhotoSrc =
     member.photoDataUrl || (member.photoUrl ? normalizeForkiPhotoUrl(member.photoUrl) : '') || null;
 
@@ -314,13 +323,41 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
     setImgFailed(false);
   }, [effectivePhotoSrc]);
 
+  useEffect(() => {
+    if (!backTemplateUrl && cardSide === 'back') {
+      setCardSide('front');
+    }
+  }, [backTemplateUrl, cardSide]);
+
   const handleDownload = async () => {
     setDownloading(true);
     try {
-      const dataUrl = await renderForkiCardToPng(member);
+      const dataUrl = await renderForkiCardToPng(member, resolvedFrontUrl);
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = `Kartu_FORKI_${member.memberKey}.png`;
+      a.download = `Kartu_FORKI_${member.memberKey}_Depan.png`;
+      a.click();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleDownloadBack = async () => {
+    if (!backTemplateUrl) return;
+    setDownloading(true);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = FORKI_CARD_WIDTH;
+      canvas.height = FORKI_CARD_HEIGHT;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const img = await loadImage(backTemplateUrl);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, FORKI_CARD_WIDTH, FORKI_CARD_HEIGHT);
+      ctx.drawImage(img, 0, 0, FORKI_CARD_WIDTH, FORKI_CARD_HEIGHT);
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `Kartu_FORKI_${member.memberKey}_Belakang.png`;
       a.click();
     } finally {
       setDownloading(false);
@@ -337,16 +374,67 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Container-scaled official card matching /assets/aistudio/IMG-20261227-WA0002_c24ecc35.jpg */}
+      {backTemplateUrl && (
+        <div className="flex items-center justify-end">
+          <div
+            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+            role="tablist"
+            aria-label="Sisi kartu anggota"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={cardSide === 'front'}
+              onClick={() => setCardSide('front')}
+              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+                cardSide === 'front'
+                  ? 'bg-white text-[#7D0606] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tampak Depan
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={cardSide === 'back'}
+              onClick={() => setCardSide('back')}
+              className={`rounded-md px-3 py-1 text-[11px] font-semibold transition ${
+                cardSide === 'back'
+                  ? 'bg-white text-[#7D0606] shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tampak Belakang
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cardSide === 'back' && backTemplateUrl ? (
+        <div
+          className="relative w-full overflow-hidden rounded-xl border border-slate-300 bg-white shadow-md select-none"
+          style={{ aspectRatio: `${FORKI_CARD_WIDTH} / ${FORKI_CARD_HEIGHT}` }}
+          aria-label={`Tampak Belakang Kartu Anggota ${member.name}`}
+        >
+          <img
+            src={backTemplateUrl}
+            alt="Desain Tampak Belakang Kartu Anggota FORKI Kabupaten Jepara"
+            className="block h-full w-full object-cover"
+            draggable={false}
+          />
+        </div>
+      ) : (
+      /* Container-scaled official card matching 1600x1011 ratio */
       <div
         className="relative w-full overflow-hidden rounded-xl border border-slate-300 bg-white shadow-md select-none [container-type:inline-size]"
         style={{ aspectRatio: `${FORKI_CARD_WIDTH} / ${FORKI_CARD_HEIGHT}` }}
         aria-label={`Kartu Anggota ${member.name}`}
       >
-        {/* Official Template Photo Layer (preserves crest, header, angled bands, title & footer) */}
+        {/* Template Photo Layer (custom front upload or built-in official design) */}
         <img
-          src={FORKI_CARD_TEMPLATE_URL}
-          alt="Template Resmi Kartu Anggota FORKI Kabupaten Jepara"
+          src={resolvedFrontUrl}
+          alt="Template Kartu Anggota FORKI Kabupaten Jepara"
           className="block h-full w-full object-cover"
           draggable={false}
         />
@@ -382,7 +470,7 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
               <span
                 className={`font-bold ${row.mono ? 'font-mono tracking-wider' : ''}`}
                 style={
-                  row.label === 'ALAMAT'
+                  row.label === 'NAMA' || row.label === 'ALAMAT'
                     ? {
                         fontSize: '2.1cqw',
                         lineHeight: 1.06,
@@ -467,6 +555,8 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
         </div>
       </div>
 
+      )}
+
       {(showStatusCaption || showDownloadButton) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {showStatusCaption ? (
@@ -485,19 +575,32 @@ export const ForkiMemberCard: React.FC<ForkiMemberCardProps> = ({
           )}
 
           {showDownloadButton && (
-            <button
-              type="button"
-              onClick={() => void handleDownload()}
-              disabled={downloading}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-60"
-            >
-              {downloading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4" aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDownload()}
+                disabled={downloading}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#7D0606] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5C0404] disabled:opacity-60"
+              >
+                {downloading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {backTemplateUrl ? 'Unduh Depan (PNG)' : 'Unduh Kartu Anggota (PNG)'}
+              </button>
+              {backTemplateUrl && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadBack()}
+                  disabled={downloading}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4 text-[#7D0606]" aria-hidden="true" />
+                  Unduh Belakang (PNG)
+                </button>
               )}
-              Unduh Kartu Anggota (PNG)
-            </button>
+            </div>
           )}
         </div>
       )}

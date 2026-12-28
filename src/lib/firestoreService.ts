@@ -163,6 +163,8 @@ function mapParticipantDoc(id: string, data: Record<string, unknown>): Participa
     category: String(data.category || ''),
     award: String(data.award || ''),
     certificateNumber: String(data.certificateNumber || ''),
+    eventName: String(data.eventName || ''),
+    organizer: String(data.organizer || ''),
     isPrinted: Boolean(data.isPrinted),
     printCount: Number(data.printCount || 0),
     printedAt: formatIndonesianTimestamp(printedAtDate),
@@ -1161,6 +1163,8 @@ export async function importParticipantsBatch(
       category: row.category.trim().slice(0, 120),
       award: row.award.trim().slice(0, 120),
       certificateNumber: row.certificateNumber.trim().slice(0, 100),
+      eventName: (row.eventName || '').trim().slice(0, 160),
+      organizer: (row.organizer || '').trim().slice(0, 160),
     });
   }
 
@@ -1179,6 +1183,8 @@ export async function importParticipantsBatch(
         category: item.category,
         award: item.award,
         certificateNumber: item.certificateNumber,
+        eventName: item.eventName || '',
+        organizer: item.organizer || '',
         isPrinted: false,
         printCount: 0,
         printedAt: null,
@@ -1219,6 +1225,8 @@ export async function seedDemoParticipants(eventId: string) {
       category: 'Matematika',
       award: 'Juara 1',
       certificateNumber: '001/SERT/2026',
+      eventName: 'Kejurkab Karate Jepara 2026',
+      organizer: 'FORKI Kabupaten Jepara',
     },
     {
       barcode: 'PST002',
@@ -1227,6 +1235,8 @@ export async function seedDemoParticipants(eventId: string) {
       category: 'Fisika',
       award: 'Peserta Terbaik',
       certificateNumber: '002/SERT/2026',
+      eventName: 'Kejurkab Karate Jepara 2026',
+      organizer: 'FORKI Kabupaten Jepara',
     },
   ];
   return importParticipantsBatch(eventId, sampleRows, () => {});
@@ -1254,6 +1264,8 @@ export async function exportParticipantsCsv(
         Kategori_Lomba: p.category,
         Predikat: p.award,
         No_Sertifikat: p.certificateNumber,
+        Event: p.eventName || '',
+        Penyelenggara: p.organizer || '',
         Status_Cetak: p.isPrinted ? 'Sudah Dicetak' : 'Belum Dicetak',
         Jumlah_Cetak: p.printCount,
         Waktu_Cetak: p.printedAt,
