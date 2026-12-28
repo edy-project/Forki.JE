@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
-import { Printer, X } from 'lucide-react';
+import { Download, Printer, X } from 'lucide-react';
 import type { Participant } from '../types';
 
 interface CardAssets {
@@ -57,7 +57,7 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
         const code = p.barcode || p.barcodeKey;
         try {
           const qrUrl = await QRCode.toDataURL(code, {
-            width: 240,
+            width: 320,
             margin: 1,
             color: { dark: '#0F172A', light: '#FFFFFF' },
           });
@@ -162,6 +162,30 @@ export const BarcodeCardModal: React.FC<BarcodeCardModalProps> = ({
                         alt={`Barcode ${p.barcode}`}
                         className="h-16 max-w-full object-contain"
                       />
+                    </div>
+                  )}
+                  {(asset?.qrUrl || asset?.barcodeUrl) && (
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-2 border-t border-slate-100 pt-3">
+                      {asset.qrUrl && (
+                        <a
+                          href={asset.qrUrl}
+                          download={`QR_${(p.barcode || p.barcodeKey).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#1E3A5F]" aria-hidden="true" />
+                          Unduh QR
+                        </a>
+                      )}
+                      {asset.barcodeUrl && (
+                        <a
+                          href={asset.barcodeUrl}
+                          download={`Barcode_${(p.barcode || p.barcodeKey).replace(/[^a-zA-Z0-9_-]/g, '_')}.png`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#1E3A5F] px-2.5 text-[11px] font-semibold text-white hover:bg-[#162C49]"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          Unduh Barcode
+                        </a>
+                      )}
                     </div>
                   )}
                 </article>
